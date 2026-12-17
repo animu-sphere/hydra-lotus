@@ -22,7 +22,7 @@ import common.spectrum;
 import common.transport;
 
 // Which kernel a pipeline runs.
-[vk::constant_id(0)] const uint kKernel = 0;
+static const uint kKernel = LOTUS_STAGE_ID;
 static const uint kCameraKernel = 0;
 static const uint kIntersectKernel = 1;
 static const uint kShadeKernel = 2;

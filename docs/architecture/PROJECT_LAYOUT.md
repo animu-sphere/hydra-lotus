@@ -322,6 +322,9 @@ includes the shared modules and adds the directories.
    the host's binary, and passes that directory to `ShadersIn`
    (`include/lotus/vulkan_backend.hpp`). A new shader is one
    `lotus_add_slang_shader` call and one `ShadersIn` field in the backend.
+   For scene passes and wavefront kernels the build supplies an index to
+   Slang. The backend resolves `{index}` in each shader filename before
+   loading the matching module.
 2. No directory exports variables to its parent (`PARENT_SCOPE`). A value
    another directory needs is a target property, such as `lotus-shaders`'
    `LOTUS_SHADER_OUTPUTS` or `lotus-hydra2-host-dependencies`'

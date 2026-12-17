@@ -117,7 +117,7 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version"):
             self.stage()
         self.manifest["version"] = "0.1.0"
-        self.manifest["files"] = [p for p in self.manifest["files"] if not p["path"].endswith("path_trace.frag.spv")]
+        self.manifest["files"] = [p for p in self.manifest["files"] if not p["path"].endswith("path_trace.13.frag.spv")]
         self.write_manifest()
         with self.assertRaisesRegex(ValueError, "missing required products"):
             self.stage()

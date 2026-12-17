@@ -44,20 +44,28 @@ lotus_add_slang_shader(
   SOURCE triangle.slang
   ENTRIES vertex_main:vertex fragment_main:fragment)
 
-lotus_add_slang_shader(
-  TARGET lotus-shader-pathtrace
-  SOURCE path_trace.slang
-  ENTRIES vertex_main:vertex fragment_main:fragment
-  OPTIONS ${_ray_query_options}
-  DEPENDS ${_scene_modules})
-
-# The wavefront kernels: one compute entry point, specialized per kernel.
-lotus_add_slang_shader(
-  TARGET lotus-shader-wavefront
-  SOURCE wavefront/wavefront.slang
-  ENTRIES wavefront_main:compute
-  OPTIONS ${_ray_query_options}
-  DEPENDS ${_scene_modules})
+# Resolve the pass before Slang emits SPIR-V. Otherwise each pipeline
+# asks the driver to process every path through the material and light code.
+# Keep these indices in sync with vulkan_backend.cpp and scripts/release.py.
+set(_scene_stages "")
+foreach(pass RANGE 0 13)
+  lotus_add_slang_shader(
+    TARGET lotus-shader-pathtrace-${pass}
+    SOURCE path_trace.slang INDEX ${pass}
+    ENTRIES vertex_main:vertex fragment_main:fragment
+    OPTIONS ${_ray_query_options}
+    DEPENDS ${_scene_modules})
+  list(APPEND _scene_stages lotus-shader-pathtrace-${pass})
+endforeach()
+foreach(kernel RANGE 0 3)
+  lotus_add_slang_shader(
+    TARGET lotus-shader-wavefront-${kernel}
+    SOURCE wavefront/wavefront.slang INDEX ${kernel}
+    ENTRIES wavefront_main:compute
+    OPTIONS ${_ray_query_options}
+    DEPENDS ${_scene_modules})
+  list(APPEND _scene_stages lotus-shader-wavefront-${kernel})
+endforeach()
 
 # Present's debug views: the latest frame's debug products as display
 # colours.
@@ -70,7 +78,7 @@ lotus_add_slang_shader(
 # (include/lotus/vulkan_backend.hpp) names the files in. Hosts stage or
 # install LOTUS_SHADER_OUTPUTS; build-tree checks may read
 # LOTUS_SHADER_DIRECTORY in place.
-set(_shaders lotus-shader-triangle lotus-shader-pathtrace lotus-shader-wavefront
+set(_shaders lotus-shader-triangle ${_scene_stages}
   lotus-shader-present-view)
 add_custom_target(lotus-shaders)
 add_dependencies(lotus-shaders ${_shaders})

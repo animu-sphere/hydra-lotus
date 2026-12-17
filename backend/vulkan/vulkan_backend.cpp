@@ -209,7 +209,7 @@ constexpr std::uint32_t kBsdfSampling = 0;
 constexpr std::uint32_t kMisLightSampling = 1;
 constexpr std::uint32_t kRestirInitialSampling = 2;
 
-// The path tracer's kPass specialization constant. The resolve pass writes
+// The path tracer's kPass indices. The resolve pass writes
 // the mean of an accumulation the wavefront kernels added to.
 constexpr std::uint32_t kCameraPass = 0;
 constexpr std::uint32_t kRadiancePass = 1;
@@ -309,7 +309,7 @@ struct TemporalTransportKey {
   bool operator==(const TemporalTransportKey&) const = default;
 };
 
-// The wavefront kernels' kKernel specialization constant, in
+// The wavefront kernels' kKernel indices, in
 // shaders/wavefront/wavefront.slang.
 enum WavefrontKernel : std::uint32_t {
   kCameraKernel,
@@ -844,65 +844,50 @@ public:
     scene_targets_.color_pixel_bytes = 16;
     if (ray_query_.available && !ray_shaders.vertex.empty() &&
         !ray_shaders.fragment.empty()) {
-      // One shader module serves five pipelines: the camera pass with
-      // and without colour writes, the surface pass, and the radiance and
-      // resolve passes, which leave depth to the camera pass.
       if (!CreateRayResources(detail) ||
           !CreateRenderPass(kSceneColorFormat, scene_render_pass_, detail) ||
-          !CreatePipelineLayout(true, ray_layout_, detail) ||
-          !LoadSpirv(ray_shaders.vertex, vertex_words, detail) ||
-          !LoadSpirv(ray_shaders.fragment, fragment_words, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kCameraPass}, camera_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kCameraPass, false}, depth_pipeline_,
-              detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kSurfacePass}, surface_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kRadiancePass, true, false},
-              radiance_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kResolvePass, true, false},
-              resolve_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalPass, false, false},
-              temporal_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalValidityPass, false, false},
-              temporal_validity_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalAccumulationPass, true, false},
-              temporal_accumulation_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalVariancePass, false, false},
-              temporal_variance_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalFilterPass, false, false},
-              temporal_filter_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalCompositePass, true, false},
-              temporal_composite_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kTemporalSettlePass, true, false},
-              temporal_settle_pipeline_, detail))
+          !CreatePipelineLayout(true, ray_layout_, detail))
         return false;
-      if (!CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kRestirInitialPass, false, false},
-              restir_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kRestirTemporalPass, false, false},
-              restir_temporal_pipeline_, detail) ||
-          !CreatePipeline(vertex_words, fragment_words, ray_layout_,
-              {scene_render_pass_, kRestirSpatialPass, false, false},
-              restir_spatial_pipeline_, detail))
+
+      const auto scene_pipeline = [&](PipelineOptions options, VkPipeline& pipeline) {
+        auto vertex_pass = options.pass;
+        if (!LoadStage(ray_shaders.vertex, vertex_pass, vertex_words, detail) ||
+            !LoadStage(ray_shaders.fragment, options.pass, fragment_words, detail))
+          return false;
+        return CreatePipeline(vertex_words, fragment_words, ray_layout_, options, pipeline, detail);
+      };
+      if (!scene_pipeline({scene_render_pass_, kCameraPass}, camera_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kCameraPass, false}, depth_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kSurfacePass}, surface_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kRadiancePass, true, false}, radiance_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kResolvePass, true, false}, resolve_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalPass, false, false}, temporal_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalValidityPass, false, false},
+              temporal_validity_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalAccumulationPass, true, false},
+              temporal_accumulation_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalVariancePass, false, false},
+              temporal_variance_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalFilterPass, false, false},
+              temporal_filter_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalCompositePass, true, false},
+              temporal_composite_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kTemporalSettlePass, true, false},
+              temporal_settle_pipeline_))
+        return false;
+      if (!scene_pipeline({scene_render_pass_, kRestirInitialPass, false, false},
+              restir_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kRestirTemporalPass, false, false},
+              restir_temporal_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kRestirSpatialPass, false, false},
+              restir_spatial_pipeline_))
         return false;
       if (!ray_shaders.wavefront.empty()) {
         std::vector<std::uint32_t> compute_words;
-        if (!LoadSpirv(ray_shaders.wavefront, compute_words, detail))
-          return false;
         for (std::uint32_t kernel = 0; kernel < kWavefrontKernels; ++kernel) {
-          if (!CreateComputePipeline(compute_words, kernel,
+          std::optional<std::uint32_t> specialization = kernel;
+          if (!LoadStage(ray_shaders.wavefront, specialization, compute_words, detail) ||
+              !CreateComputePipeline(compute_words, specialization,
                   wavefront_pipelines_[kernel], detail))
             return false;
         }
@@ -3197,6 +3182,19 @@ private:
         "vkCreatePipelineLayout", detail);
   }
 
+  // Only substitute the filename. A host directory may contain braces.
+  // An indexed module already has its entry point fixed at build time.
+  static bool LoadStage(std::string path, std::optional<std::uint32_t>& specialization,
+      std::vector<std::uint32_t>& words, std::string& detail) {
+    constexpr std::string_view marker = "{index}";
+    const auto pos = path.rfind(marker);
+    if (pos != std::string::npos && path.find_first_of("/\\", pos) == std::string::npos) {
+      path.replace(pos, marker.size(), std::to_string(*specialization));
+      specialization.reset();
+    }
+    return LoadSpirv(path, words, detail);
+  }
+
   bool CreatePipeline(const std::vector<std::uint32_t>& vertex_words,
       const std::vector<std::uint32_t>& fragment_words,
       VkPipelineLayout layout, const PipelineOptions& options,
@@ -3290,9 +3288,9 @@ private:
     return VulkanOk(pipeline_result, "vkCreateGraphicsPipelines", detail);
   }
 
-  // One wavefront kernel, selected by the kKernel specialization constant.
+  // One wavefront kernel.
   bool CreateComputePipeline(const std::vector<std::uint32_t>& words,
-      std::uint32_t kernel, VkPipeline& pipeline, std::string& detail) {
+      std::optional<std::uint32_t> kernel, VkPipeline& pipeline, std::string& detail) {
     VkShaderModule module = CreateShader(device_, words, detail);
     if (module == VK_NULL_HANDLE)
       return false;
@@ -3300,15 +3298,15 @@ private:
     VkSpecializationInfo specialization{};
     specialization.mapEntryCount = 1;
     specialization.pMapEntries = &kernel_entry;
-    specialization.dataSize = sizeof(kernel);
-    specialization.pData = &kernel;
+    specialization.dataSize = sizeof(std::uint32_t);
+    specialization.pData = kernel ? &*kernel : nullptr;
     VkComputePipelineCreateInfo create{
         VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     create.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
     create.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     create.stage.module = module;
     create.stage.pName = "main";
-    create.stage.pSpecializationInfo = &specialization;
+    create.stage.pSpecializationInfo = kernel ? &specialization : nullptr;
     create.layout = ray_layout_;
     const VkResult result = vkCreateComputePipelines(device_, VK_NULL_HANDLE,
         1, &create, nullptr, &pipeline);
