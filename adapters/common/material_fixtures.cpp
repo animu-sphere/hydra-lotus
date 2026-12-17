@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <optional>
 #include <string>
@@ -2398,6 +2399,135 @@ void SetMaterialGltf(Lotus::RenderWorld& world) {
     world.BindMaterial(mesh, root + "/Looks/" + name);
   }
 }
+
+void SetMaterialStandardSurface(Lotus::RenderWorld& world) {
+  const std::string root = "/MaterialStandardSurface";
+  SetStudio(world, root);
+  constexpr auto kRaw = Lotus::TextureFormat::Rgba8Unorm;
+  world.SetTexture("textures/palette.png|sRGB", Image(4, Lotus::TextureFormat::Rgba8Srgb, Palette));
+  world.SetTexture("textures/ramp.png|raw", Image(4, kRaw, Ramp));
+  world.SetTexture("textures/tilts.png|raw", Image(4, kRaw, Tilts));
+
+  const Polygons sphere = CoarseSphere();
+  const auto corners = sphere.Corners();
+  Lotus::MeshGeometry smooth = sphere.Geometry();
+  for (const auto& corner : corners) smooth.normals.push_back(Fixed(sphere.points[corner.vertex]));
+  Lotus::MeshGeometry wrapped = smooth;
+  const auto latlong = LatLong({4.0, 2.0});
+  for (const auto& corner : corners) wrapped.texcoords["st"].push_back(latlong[corner.face_vertex]);
+  const Lotus::MeshGeometry mapped = Card({{"st", Corners(kUnit)}});
+
+  using Surface = Lotus::StandardSurface;
+  using Color = std::array<float, 3>;
+  constexpr Color teal{0.2F, 0.6F, 0.7F};
+  constexpr Color warm{1.0F, 0.6F, 0.2F};
+  const auto row = [&](float y, std::initializer_list<std::pair<const char*, Surface>> looks) {
+    float x = -0.25F * static_cast<float>(looks.size() - 1);
+    for (const auto& [name, surface] : looks) {
+      const std::string key = root + "/Looks/" + name;
+      const std::string mesh = root + "/Objects/" + name;
+      const bool card = surface.base.texture || surface.transmission.texture ||
+          std::string_view(name) == "CoatedSheen";
+      Lotus::Material material;
+      material.surface = surface;
+      if (surface.base.texture || surface.transmission.texture || surface.coat_normal_texture)
+        material.geometry.texcoords = "st";
+      world.SetMaterial(key, material);
+      Lotus::MeshInstance placed;
+      placed.world_from_object[0] = placed.world_from_object[5] =
+          placed.world_from_object[10] = card ? 0.44F : 0.22F;
+      placed.world_from_object[12] = x;
+      placed.world_from_object[13] = y;
+      world.SetMesh(mesh, card ? mapped : surface.coat_normal_texture ? wrapped : smooth, placed);
+      world.BindMaterial(mesh, key);
+      x += 0.5F;
+    }
+  };
+
+  Surface diffuse;
+  diffuse.base_color.value = teal;
+  Surface half = diffuse, rough = diffuse, maps, metal;
+  half.diffuse_roughness.value = 0.5F;
+  rough.diffuse_roughness.value = 1.0F;
+  maps.base.texture = Periodic("ramp.png", "raw");
+  maps.base_color.texture = Periodic("palette.png", "sRGB");
+  metal.base_color.value = {0.95F, 0.64F, 0.54F};
+  metal.metalness.value = 1.0F;
+  Surface edge = metal;
+  edge.specular_color.value = teal;
+  row(1.6F, {{"Diffuse", diffuse}, {"DiffuseHalf", half}, {"DiffuseRough", rough},
+      {"BaseMaps", maps}, {"Metal", metal}, {"TintedEdge", edge}});
+
+  Surface off = diffuse, partial = diffuse, red = diffuse, matched = diffuse, dense = diffuse;
+  off.specular.value = 0.0F;
+  partial.specular.value = 0.5F;
+  red.specular_color.value = {1.0F, 0.0F, 0.0F};
+  matched.specular_ior = 1.0F;
+  dense.specular_ior = 2.4F;
+  row(0.96F, {{"SpecOff", off}, {"SpecHalf", partial}, {"SpecFull", diffuse},
+      {"Saturated", red}, {"Matched", matched}, {"Dense", dense}});
+
+  Surface coat = diffuse;
+  coat.specular_roughness.value = 0.65F;
+  coat.coat.value = metal.coat.value = 1.0F;
+  Surface half_coat = coat, half_metal = metal, tint = coat, high = coat, bumps = coat, effects = coat;
+  half_coat.coat.value = half_metal.coat.value = 0.5F;
+  tint.coat_color.value = warm;
+  high.coat_ior = 1.8F;
+  bumps.coat_normal_texture = StandardBumpy(1.0F).geometry.normal_texture;
+  effects.coat_affect_color = effects.coat_affect_roughness = 1.0F;
+  row(0.32F, {{"HalfCoat", half_coat}, {"FullCoat", coat}, {"HalfMetalCoat", half_metal},
+      {"FullMetalCoat", metal}, {"TintedCoat", tint}, {"DenseCoat", high},
+      {"CoatNormal", bumps}, {"CoatEffects", effects}});
+
+  const auto sheen = [](float r, Color color = {1.0F, 1.0F, 1.0F}) {
+    Surface s;
+    s.base_color.value = {0.04F, 0.04F, 0.04F};
+    s.sheen.value = 1.0F;
+    s.sheen_color.value = color;
+    s.sheen_roughness.value = r;
+    return s;
+  };
+  Surface matte = sheen(0.5F), layered = sheen(0.3F, warm);
+  matte.specular.value = 0.0F;
+  layered.coat.value = 1.0F;
+  layered.coat_color.value = teal;
+  row(-0.32F, {{"WhiteSmooth", sheen(0)}, {"WhiteHalf", sheen(0.5F)}, {"WhiteRough", sheen(1)},
+      {"WarmSmooth", sheen(0, warm)}, {"WarmHalf", sheen(0.5F, warm)}, {"WarmRough", sheen(1, warm)},
+      {"NoReflection", matte}, {"CoatedSheen", layered}});
+
+  Surface emitter, glass;
+  emitter.base.value = 0.0F;
+  emitter.emission.value = 2.0F;
+  emitter.emission_color.value = warm;
+  emitter.coat.value = 1.0F;
+  Surface tinted = emitter;
+  tinted.coat_color.value = teal;
+  glass.specular_roughness.value = 0.0F;
+  Surface mapped_glass = glass;
+  mapped_glass.transmission.texture = Periodic("ramp.png", "raw");
+  mapped_glass.thin_walled = true;
+  glass.transmission.value = 1.0F;
+  Surface frosted = glass;
+  frosted.transmission_extra_roughness = 0.3F;
+  glass.specular.value = 0.0F;
+  row(-0.96F, {{"ClearEmitter", emitter}, {"TintedEmitter", tinted},
+      {"TransmissionMap", mapped_glass}, {"RoughGlass", frosted}, {"NoSpecular", glass}});
+
+  // Unsupported inputs leave the definition's defaults, retaining the authored coat.
+  Surface coated;
+  coated.coat.value = 1.0F;
+  row(-1.6F, {{"Subsurface", {}}, {"Film", {}}, {"Anisotropy", {}}, {"CoatAnisotropy", coated}});
+}
+
+void ExchangeStandardColors(Lotus::RenderWorld& world) {
+  const std::string key = "/MaterialStandardSurface/Looks/CoatedSheen";
+  Lotus::Material material = world.Commit().scene->materials.at(key);
+  auto& surface = std::get<Lotus::StandardSurface>(material.surface);
+  std::swap(surface.coat_color, surface.sheen_color);
+  world.SetMaterial(key, material);
+}
+
 
 std::span<const MaterialFixture> MaterialFixtures() {
   static constexpr MaterialFixture kFixtures[] = {

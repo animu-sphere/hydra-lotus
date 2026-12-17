@@ -70,8 +70,10 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    for the three fixtures that author Standard Surface, and the growth of
    the material and reservoir records. The IR, device readback, both
    integrators and the headless furnace, transmission and emission checks
-   use the new closure. The Hydra reader, fixture migration, textured
-   Standard Surface fixture and acceptance report remain in progress.
+   use the new closure. [Renderer creation](../reports/2026-12-18-renderer-creation.md)
+   now uses per-pass modules. The textured fixture has generated USD, a C++ mirror
+   and a colour-swap control. Register it with the Hydra reader, three
+   migrated fixtures and new references. The acceptance report is pending.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
    table.

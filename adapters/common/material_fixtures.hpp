@@ -161,6 +161,11 @@ void SetMaterialGltf(Lotus::RenderWorld& world);
 // represent.
 void SetMaterialGltfExtensions(Lotus::RenderWorld& world);
 
+// STANDARD_SURFACE section 7.4 and its coat/sheen negative control.
+// Register together with the Hydra reader and the reference images.
+void SetMaterialStandardSurface(Lotus::RenderWorld& world);
+void ExchangeStandardColors(Lotus::RenderWorld& world);
+
 struct MaterialFixture {
   // Its USD file's and reference images' file name stem.
   std::string_view id;
