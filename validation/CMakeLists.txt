@@ -130,6 +130,9 @@ if(LOTUS_ENABLE_VULKAN)
     "${PROJECT_SOURCE_DIR}/backend/vulkan")
   target_link_libraries(lotus-bsdf-test PRIVATE Threads::Threads)
   add_test(NAME lotus-renderer-bsdf COMMAND lotus-bsdf-test)
+  # The full CPU quadrature and table checks can exceed the 300 s OST
+  # default on hosted Windows runners. Keep the full grid in the fast tier.
+  set_tests_properties(lotus-renderer-bsdf PROPERTIES TIMEOUT 600)
   lotus_test_tier(fast lotus-renderer-bsdf)
 endif()
 

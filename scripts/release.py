@@ -60,8 +60,10 @@ REQUIRED = {
     "share/lotus/tests/usdview-smoke.usda",
 } | {f"{directory}/{shader}.spv"
      for directory in ("bin/shaders", "lib/usd/hdLotus/shaders")
-     for shader in ("triangle.vert", "triangle.frag", "path_trace.vert", "path_trace.frag",
-                    "wavefront.comp")}
+     for shader in ("triangle.vert", "triangle.frag",
+                    *(f"path_trace.{i}.vert" for i in range(14)),
+                    *(f"path_trace.{i}.frag" for i in range(14)),
+                    *(f"wavefront.{i}.comp" for i in range(4)))}
 
 
 def changelog(root: Path, version: str, allow_unreleased: bool = False) -> str:

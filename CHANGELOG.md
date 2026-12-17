@@ -9,6 +9,9 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ### Changed
 
+- Vulkan renderer creation now loads shaders compiled per pass and kernel.
+  Reinstall the shader directory with the matching binaries. See the
+  [creation timings](docs/reports/2026-12-18-renderer-creation.md).
 - LOTUS-MATERIALX-07 adds [Standard Surface](docs/design/STANDARD_SURFACE.md)
   to the material IR and both Vulkan integrators. Hydra still translates
   Standard Surface networks to the Preview subset. Rebuild consumers of

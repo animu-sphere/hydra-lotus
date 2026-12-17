@@ -7,8 +7,8 @@ namespace Lotus {
 RendererShaders ShadersIn(const std::filesystem::path& directory) {
   const auto file = [&](const char* name) { return (directory / name).string(); };
   return {file("triangle.vert.spv"), file("triangle.frag.spv"),
-      {file("path_trace.vert.spv"), file("path_trace.frag.spv"),
-          file("wavefront.comp.spv"), file("present_view.comp.spv")}};
+      {file("path_trace.{index}.vert.spv"), file("path_trace.{index}.frag.spv"),
+          file("wavefront.{index}.comp.spv"), file("present_view.comp.spv")}};
 }
 
 // Mirrors RejectionColor in shaders/present/present_view.slang.

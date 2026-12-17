@@ -6,6 +6,7 @@ to measure.
 
 | Document | Contents |
 | --- | --- |
+| [2026-12-18-renderer-creation.md](2026-12-18-renderer-creation.md) | Creation time by shader layout, Vulkan validation and image regression. |
 | [2026-12-17-standard-surface-renderer.md](2026-12-17-standard-surface-renderer.md) | Standard Surface renderer checkpoint (LOTUS-MATERIALX-07), GPU readback, furnace, transmission, coated emission, reservoir reuse and remaining acceptance work. |
 | [2026-11-17-gltf-pbr-extensions.md](2026-11-17-gltf-pbr-extensions.md) | glTF PBR extensions (LOTUS-MATERIALX-06): index of refraction, specular, thin transmission, clearcoat with its own normal and sheen in a six-lobe closure held to the node definition, a white furnace and the core's closure at the defaults; the sheen lobe and its table, translation of the nine inputs, `material-gltf-extensions-v1` matched headless and through Hydra, shader sizes and record growth, and seven accepted changes to the contract. |
 | [2026-11-16-gltf-pbr-core.md](2026-11-16-gltf-pbr-core.md) | glTF PBR core (LOTUS-MATERIALX-05): MaterialX's glTF PBR surface as a shading model of its own, its composed closure held to the node definition and a white furnace on the CPU and rendered, translation of its 29 inputs with diagnostics, `material-gltf-v1` matched headless and through Hydra with existing references byte-identical, the cost of the second closure in shader size, renderer creation and frame time, and the changes to the contract awaiting review. |

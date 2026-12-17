@@ -841,6 +841,9 @@ public:
   [[nodiscard]] virtual GpuResidency Residency() const = 0;
 };
 
+// In scene shader filenames, {index} selects a module
+// compiled for that pass or kernel. A single fragment or compute file still selects
+// the pass or kernel through Vulkan specialization constant 0.
 struct RayQueryShaders {
   std::string vertex;
   std::string fragment;

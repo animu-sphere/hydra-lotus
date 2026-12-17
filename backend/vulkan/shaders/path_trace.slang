@@ -17,9 +17,8 @@ import common.spectrum;
 import common.transport;
 import common.restir;
 
-// Which pass a pipeline runs: kCameraPass, kRadiancePass, kSurfacePass or
-// kResolvePass.
-[vk::constant_id(0)] const uint kPass = 0;
+// The build emits one module per pass, indexed by vulkan_backend.cpp.
+static const uint kPass = LOTUS_STAGE_ID;
 static const uint kCameraPass = 0;
 static const uint kRadiancePass = 1;
 static const uint kSurfacePass = 2;
@@ -39,11 +38,22 @@ Spectrum TracePath(inout PathState path, Hit hit) {
   return path.radiance;
 }
 
-struct VertexOutput {
+struct FragmentInput {
   float4 position : SV_Position;
   float2 ndc : TEXCOORD0;
   // The draw's first instance: the filter passes' iteration.
   nointerpolation uint iteration : TEXCOORD1;
+};
+
+// Slang removes unused fragment inputs after folding kPass. Match the
+// surviving locations exactly, including the filter iteration at 1.
+struct VertexOutput {
+  float4 position : SV_Position;
+#if LOTUS_STAGE_ID <= 4
+  float2 ndc : TEXCOORD0;
+#elif LOTUS_STAGE_ID == 11 || LOTUS_STAGE_ID == 12
+  [vk::location(1)] nointerpolation uint iteration : TEXCOORD1;
+#endif
 };
 
 [shader("vertex")]
@@ -53,8 +63,11 @@ VertexOutput vertex_main(uint index : SV_VertexID,
   float2 ndc = float2(index == 1 ? 3.0 : -1.0,
                      index == 2 ? 3.0 : -1.0);
   output.position = float4(ndc, 0.0, 1.0);
+#if LOTUS_STAGE_ID <= 4
   output.ndc = ndc;
+#elif LOTUS_STAGE_ID == 11 || LOTUS_STAGE_ID == 12
   output.iteration = instance;
+#endif
   return output;
 }
 
@@ -66,7 +79,7 @@ struct FragmentOutput {
 // The camera pass: the pixel centre's closest hit, as its projected depth
 // and barycentric weights, or in the surface pass a diagnostic of its
 // surface. Misses keep the attachments.
-FragmentOutput CameraPass(VertexOutput input) {
+FragmentOutput CameraPass(FragmentInput input) {
   const RayDesc ray = CameraRay(input.ndc);
   // Pixel-centre depth and diagnostics use a fixed coverage realization,
   // independent of the progressive radiance sample and prior frames.
@@ -103,7 +116,7 @@ FragmentOutput CameraPass(VertexOutput input) {
 // attachment. Depth is the camera pass's; this pipeline neither tests nor
 // writes it. The resolve pass adds the sample the wavefront kernels left
 // instead of tracing one.
-FragmentOutput RadiancePass(VertexOutput input) {
+FragmentOutput RadiancePass(FragmentInput input) {
   const uint2 pixel = uint2(input.position.xy);
   float4 sum = path_constants.accumulated != 0 ? accumulation[pixel]
                                                : float4(0.0);
@@ -139,7 +152,7 @@ FragmentOutput RadiancePass(VertexOutput input) {
 }
 
 [shader("fragment")]
-FragmentOutput fragment_main(VertexOutput input) {
+FragmentOutput fragment_main(FragmentInput input) {
   if (kPass == 9) {
     if (path_constants.add_sample != 0)
       WriteSpatialReservoir(uint2(input.position.xy));

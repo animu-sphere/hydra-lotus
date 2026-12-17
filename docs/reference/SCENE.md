@@ -653,8 +653,11 @@ durations; it is a SKIP without timestamp support
 ## Primary rays
 
 `CreateOffscreenRenderer` accepts optional `RayQueryShaders` with explicit
-vertex and fragment SPIR-V paths (`path_trace.vert.spv`,
-`path_trace.frag.spv`). On devices with acceleration structures,
+vertex and fragment SPIR-V paths (`path_trace.{index}.vert.spv` and
+`path_trace.{index}.frag.spv`, indices 0 through 13). `ShadersIn`
+uses `{index}` in the filename to select the compiled pass. An explicit
+fragment or compute file still uses specialization constant 0. On devices
+with acceleration structures,
 `VK_KHR_ray_query` and the `rayQuery` feature, it enables ray queries;
 The scene passes also need `fragmentStoresAndAtomics`, `shaderInt64` (the
 instance records' addresses), RGBA32F colour attachments with
@@ -664,8 +667,8 @@ allow 1,024 sampled images and 16 samplers in the fragment stage, and
 linearly filtered RGBA8 and RGBA32F images with transfers.
 `RayQueryCapability` reports support
 and the reason when any of these is absent. Supplying both shader paths
-creates the scene render pass, four persistent pipelines specialized from
-the one fragment module (below), a descriptor set and a uniform block
+creates the scene render pass, 15 persistent graphics pipelines for 14
+passes (camera and depth share a shader pair), a descriptor set and a uniform block
 alongside the bootstrap pipeline. The descriptor set's partially bound
 array of 1,024 sampled images holds a descriptor for each resident
 texture's slot, written before a frame when the textures changed; a
@@ -1401,7 +1404,7 @@ coat's normal maps to stay apart.
 ([design policy section 7](../design/DESIGN_POLICY.md#7-wavefront-path-tracing)):
 the transport above split into compute kernels
 (`backend/vulkan/shaders/wavefront/wavefront.slang`, one entry point
-specialized per kernel) that run before the scene render pass.
+compiled separately per kernel) that run before the scene render pass.
 
 - **Path state.** One slot per target pixel holds the path's ray,
   throughput, last sampling density, radiance, random-number state and the
@@ -2176,7 +2179,7 @@ A value that is not a `bool` is converted by `VtValue::Cast`, and one that
 cannot be selects the reference integrator. A change of integrator
 restarts the accumulation. Both integrators draw the same samples, so the converged
 images differ by floating-point evaluation at most; on the measured device
-they are identical. The plugin installs `wavefront.comp.spv` with its other
+they are identical. The plugin installs `wavefront.0.comp.spv` through `wavefront.3.comp.spv` with its other
 shaders under `lib/usd/hdLotus/shaders`, and the release requires it there
 and under `bin/shaders`.
 
