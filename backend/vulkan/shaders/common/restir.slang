@@ -31,7 +31,7 @@ struct RestirReuse {
 [[vk::binding(19, 0)]] RWStructuredBuffer<RestirReuse> spatial_reservoirs;
 [[vk::binding(20, 0)]] RWStructuredBuffer<uint4> spatial_sources;
 
-// 160-byte exact jittered source surface: its target function for support
+// 208-byte exact jittered source surface: its target function for support
 // evaluation. Written once per frame by the temporal pass; the spatial pass
 // reads it and its output shares it, so it is stored apart from the records.
 // It stores the closure, packed per model, not the hit to re-evaluate
@@ -55,6 +55,8 @@ struct RestirSurface {
   float4 model;
   // glTF PBR's terms beyond the lanes above.
   float4 extension;
+  // Standard Surface fills 33 lanes, including the unused w components.
+  float4 standard[3];
   uint64_t instance_id;
   uint64_t material_id;
 };
@@ -79,6 +81,25 @@ void StoreClosure(SurfaceHit hit, inout RestirSurface surface) {
   const BsdfClosure closure = hit.bsdf;
   surface.model = float4(float(closure.model), 0.0, 0.0, 0.0);
   surface.extension = float4(0.0);
+  [unroll] for (int i = 0; i < 3; ++i) surface.standard[i] = float4(0.0);
+  if (closure.model == kStandardSurfaceClosure) {
+    float lanes[kStandardSurfaceLanes];
+    PackStandardSurfaceTerms(hit.standard, lanes);
+    surface.base_alpha = float4(lanes[0], lanes[1], lanes[2], lanes[3]);
+    surface.dielectric_metallic = float4(lanes[4], lanes[5], lanes[6], lanes[7]);
+    surface.fresnel = float4(lanes[8], lanes[9], lanes[10], lanes[11]);
+    surface.extension = float4(lanes[12], lanes[13], lanes[14], lanes[15]);
+    surface.standard[0] = float4(lanes[16], lanes[17], lanes[18], lanes[19]);
+    surface.standard[1] = float4(lanes[20], lanes[21], lanes[22], lanes[23]);
+    surface.standard[2] = float4(lanes[24], lanes[25], lanes[26], lanes[27]);
+    surface.model.y = lanes[28];
+    surface.model.z = lanes[29];
+    surface.model.w = lanes[30];
+    surface.normal.w = lanes[31];
+    surface.shading_normal.w = lanes[32];
+    surface.outgoing.w = 0.0;
+    return;
+  }
   if (closure.model == kGltfPbrClosure) {
     float lanes[kGltfPbrLanes];
     PackGltfPbrTerms(hit.gltf, lanes);
@@ -104,6 +125,44 @@ void StoreClosure(SurfaceHit hit, inout RestirSurface surface) {
 }
 
 BsdfClosure LoadClosure(RestirSurface source) {
+  if (uint(source.model.x) == kStandardSurfaceClosure) {
+    float lanes[kStandardSurfaceLanes];
+    lanes[0] = source.base_alpha.x;
+    lanes[1] = source.base_alpha.y;
+    lanes[2] = source.base_alpha.z;
+    lanes[3] = source.base_alpha.w;
+    lanes[4] = source.dielectric_metallic.x;
+    lanes[5] = source.dielectric_metallic.y;
+    lanes[6] = source.dielectric_metallic.z;
+    lanes[7] = source.dielectric_metallic.w;
+    lanes[8] = source.fresnel.x;
+    lanes[9] = source.fresnel.y;
+    lanes[10] = source.fresnel.z;
+    lanes[11] = source.fresnel.w;
+    lanes[12] = source.extension.x;
+    lanes[13] = source.extension.y;
+    lanes[14] = source.extension.z;
+    lanes[15] = source.extension.w;
+    lanes[16] = source.standard[0].x;
+    lanes[17] = source.standard[0].y;
+    lanes[18] = source.standard[0].z;
+    lanes[19] = source.standard[0].w;
+    lanes[20] = source.standard[1].x;
+    lanes[21] = source.standard[1].y;
+    lanes[22] = source.standard[1].z;
+    lanes[23] = source.standard[1].w;
+    lanes[24] = source.standard[2].x;
+    lanes[25] = source.standard[2].y;
+    lanes[26] = source.standard[2].z;
+    lanes[27] = source.standard[2].w;
+    lanes[28] = source.model.y;
+    lanes[29] = source.model.z;
+    lanes[30] = source.model.w;
+    lanes[31] = source.normal.w;
+    lanes[32] = source.shading_normal.w;
+    return MakeBsdfClosure(kStandardSurfaceClosure,
+        MakeStandardSurfaceClosure(UnpackStandardSurfaceTerms(lanes), source.outgoing.xyz));
+  }
   if (uint(source.model.x) == kGltfPbrClosure) {
     float lanes[kGltfPbrLanes];
     lanes[0] = source.base_alpha.x;

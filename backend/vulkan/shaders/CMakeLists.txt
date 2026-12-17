@@ -22,6 +22,7 @@ set(_scene_modules
   bsdf/gltf_pbr.slang
   bsdf/lobes.slang
   bsdf/preview.slang
+  bsdf/standard_surface.slang
   common/path_state.slang
   common/restir.slang
   common/temporal.slang

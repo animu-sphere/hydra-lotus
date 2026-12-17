@@ -99,6 +99,7 @@ if(LOTUS_ENABLE_VULKAN)
       "${_lotus_shader_root}/bsdf/bsdf.slang"
       "${_lotus_shader_root}/bsdf/preview.slang"
       "${_lotus_shader_root}/bsdf/gltf_pbr.slang"
+      "${_lotus_shader_root}/bsdf/standard_surface.slang"
       "${_lotus_shader_root}/bsdf/lobes.slang"
       "${_lotus_shader_root}/bsdf/albedo.slang"
       "${_lotus_shader_root}/bsdf/composed.slang"

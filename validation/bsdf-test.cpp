@@ -39,6 +39,12 @@ void LotusProbeGltfEvaluate(float* material, float* tables, float* wo,
 std::int32_t LotusProbeGltfLobes(float* material, float* tables, float* wo);
 std::int32_t LotusProbeGltfSample(float* material, float* tables, float* wo,
     float* u, float* result);
+void LotusProbeStandardEvaluate(float* material, float* tables, float* wo,
+    float* wi, std::int32_t stored, float* result);
+std::int32_t LotusProbeStandardSample(float* material, float* tables,
+    float* wo, float* u, float* result);
+void LotusProbeStandardEmission(float coat, float* coat_color, float coat_ior,
+    float mu, float* result);
 }
 
 namespace {
@@ -709,7 +715,10 @@ Result Run(const Target& t, std::uint64_t seed, double chi2_significance) {
           iy, ip, -1.0 + iy * band_y, -1.0 + (iy + 1) * band_y, -kPi + ip * band_psi,
           -kPi + (ip + 1) * band_psi, p.observed, p.expected);
     }
-    if (p.expected == 0.0 && p.observed > 0) {
+    // The quadrature resolves a bin's probability to kBinTolerance, so a
+    // support that only clips a bin's corner, as a refraction's edge does,
+    // can integrate to zero and still receive that share of the samples.
+    if (p.expected == 0.0 && p.observed > n * kBinTolerance + 3.0) {
       Fail(r, t, "4: samples in a bin where BsdfPdf integrates to zero");
     }
     Pooled& target = p.expected >= 5.0 ? cells.emplace_back() : low;
@@ -1430,10 +1439,10 @@ double MaxOf(const std::array<double, 3>& v) {
 // the other side of its interface.
 std::vector<float> Reversed(std::vector<float> code) {
   static constexpr std::size_t kLength[] = {1, 7, 12, 12, 2, 1, 4, 8, 1, 8, 12,
-      1};
+      1, 8, 12};
   for (std::size_t at = 0; at < code.size();) {
     const int op = int(code[at]);
-    if (op <= 0 || op > 11) break;
+    if (op <= 0 || op > 13) break;
     if (op == lotus::kOpDielectric) code[at + 1] = 1.0f / code[at + 1];
     at += kLength[op];
   }
@@ -1828,10 +1837,13 @@ double DielectricFresnel(double c, double eta) {
 // A GGX lobe of one alpha seen from one direction, in the frame about its
 // normal, with its directional albedos by this file's own quadrature over
 // the square of visible-normal sampling, not Lotus's tables: for a Fresnel
-// of 1 (e1), of (1 - cos)^5 (e5) and of a dielectric of index 1.5 (ed).
+// of 1 (e1), of (1 - cos)^5 (e5) and of a dielectric (ed) of relative index
+// `index` from wo's side, 1.5 unless stated, as an interface or a thin wall.
 struct GgxOracle {
   double alpha = 1.0;
   Vec3 wo;
+  double index = 1.5;
+  bool thin = false;
   double e1 = 0.0;
   double e5 = 0.0;
   double ed = 0.0;
@@ -1854,8 +1866,10 @@ struct GgxOracle {
     const double lambda_o = SmithLambda(wo, alpha);
     const double weight =
         (1.0 + lambda_o) / (1.0 + lambda_o + SmithLambda(wi, alpha));
+    const double reflectance = DielectricFresnel(c, index);
     return {weight, weight * std::pow(1.0 - c, 5.0),
-        weight * DielectricFresnel(c, 1.5)};
+        weight * (thin ? 2.0 * reflectance / (1.0 + reflectance)
+                       : reflectance)};
   }
 
   Triple Rule(double x0, double x1, double y0, double y1) const {
@@ -1901,7 +1915,9 @@ struct GgxOracle {
     return sum;
   }
 
-  GgxOracle(double alpha_in, Vec3 wo_in) : alpha(alpha_in), wo(wo_in) {
+  GgxOracle(double alpha_in, Vec3 wo_in, double index_in = 1.5,
+      bool thin_in = false)
+      : alpha(alpha_in), wo(wo_in), index(index_in), thin(thin_in) {
     if (!(wo.z > 0.0)) return;
     constexpr int kPanels = 4;
     const double h = 1.0 / kPanels;
@@ -2230,48 +2246,935 @@ void CheckGltfDefaults(const Gltf& c, Result& r, const Target& t,
   }
 }
 
+// --- Standard Surface (docs/design/STANDARD_SURFACE.md section 7) ------------
+//
+// The lobes the model adds, alone, as composed configurations; then the
+// closure the scene pass builds for MaterialX's Standard Surface, through the
+// shader's own builder and the BSDF API's dispatch: BSDF API section 7.3's
+// assertions, a white furnace and the energy bound, the value against an
+// independent evaluation of the node definition, and the closure a stored
+// reservoir surface rebuilds.
+
+// Gulbrandsen's artist-friendly complex index for a reflectance r at normal
+// incidence and an edge colour g, as MaterialX's artistic_ior has it.
+void ArtisticIor(double reflectivity, double edge, double& n, double& k) {
+  const double r = std::clamp(reflectivity, 0.0, 0.99);
+  const double root = std::sqrt(r);
+  const double n_min = (1.0 - r) / (1.0 + r);
+  const double n_max = (1.0 + root) / (1.0 - root);
+  n = edge * n_min + (1.0 - edge) * n_max;
+  k = std::sqrt(std::max(
+      ((n + 1.0) * (n + 1.0) * r - (n - 1.0) * (n - 1.0)) / (1.0 - r), 0.0));
+}
+
+// The unpolarized reflectance of a conductor of index n + i k at the cosine
+// c (Pharr et al., Physically Based Rendering, 4th edition, section 9.3).
+double ConductorFresnel(double c, double n, double k) {
+  c = std::clamp(c, 0.0, 1.0);
+  const double c2 = c * c, s2 = 1.0 - c2;
+  const double n2 = n * n, k2 = k * k;
+  const double t0 = n2 - k2 - s2;
+  const double a2b2 = std::sqrt(t0 * t0 + 4.0 * n2 * k2);
+  const double t1 = a2b2 + c2;
+  const double a = std::sqrt(std::max(0.5 * (a2b2 + t0), 0.0));
+  const double t2 = 2.0 * a * c;
+  const double rs = (t1 - t2) / (t1 + t2);
+  const double t3 = c2 * a2b2 + s2 * s2;
+  const double t4 = t2 * s2;
+  const double rp = rs * (t3 - t4) / (t3 + t4);
+  return 0.5 * (rp + rs);
+}
+
+Piece OrenNayar(Rgb color, float roughness) {
+  Piece p;
+  p.program.OrenNayar(color, roughness);
+  p.lobes.push_back({lotus::kOpLambert, 1.0, 1.0, 0, false, false,
+      ToVec(lotus::kShadingNormal)});
+  return p;
+}
+
+Piece Conductor(Rgb reflectivity, Rgb edge, float roughness, bool compensate) {
+  Rgb n{}, k{};
+  for (int c = 0; c < 3; ++c) {
+    double nc = 0.0, kc = 0.0;
+    ArtisticIor(reflectivity[c], edge[c], nc, kc);
+    n[c] = float(nc);
+    k[c] = float(kc);
+  }
+  Piece p;
+  const float alpha = roughness * roughness;
+  p.program.Conductor(n, k, alpha, compensate);
+  p.lobes.push_back({lotus::kOpConductor,
+      std::max(double(alpha), double(kMinAlpha)), 1.0, lotus::kScatterReflect,
+      false, false, ToVec(lotus::kShadingNormal)});
+  return p;
+}
+
+// The loss of a refraction without a Fresnel term, by roughness, fixed from
+// the deterministic run (the report records the measured values): single
+// scattering's, and on leaving a solid what total internal reflection at a
+// microfacet keeps.
+double RefractionLossBound(float roughness, bool leaving) {
+  if (leaving) return 1.0;
+  if (roughness < 0.05f) return 0.01;
+  return LossBound(roughness);
+}
+
+// The lobes Standard Surface adds, alone, each at every outgoing cosine.
+std::vector<Composed> LobeGrid() {
+  const float cosines[] = {1.0f, 0.7f, 0.3f, 0.05f};
+  std::vector<Composed> base;
+  const auto add = [&](std::string family, std::string label, Piece piece,
+                       Energy energy, double tolerance, bool reciprocal,
+                       float roughness) {
+    Composed c;
+    c.family = std::move(family);
+    c.label = std::move(label);
+    c.piece = std::move(piece);
+    c.energy = energy;
+    c.tolerance = tolerance;
+    c.reciprocal = reciprocal;
+    c.roughness = roughness;
+    base.push_back(std::move(c));
+  };
+  char text[160];
+  for (float sigma : {0.3f, 0.6f, 1.0f}) {
+    std::snprintf(text, sizeof(text), "roughness %.1f", sigma);
+    add("oren-nayar", std::string(text) + " white", OrenNayar(kWhite, sigma),
+        Energy::kBound, kBoundTolerance, true, sigma);
+  }
+  struct Metal {
+    const char* name;
+    Rgb reflectivity, edge;
+  };
+  const Metal metals[] = {{"white", kWhite, kWhite},
+      {"copper white edge", {0.95f, 0.64f, 0.54f}, kWhite},
+      {"grey tinted edge", {0.5f, 0.5f, 0.5f}, {1.0f, 0.4f, 0.1f}}};
+  for (const Metal& metal : metals) {
+    for (float r : {0.1f, 0.6f}) {
+      std::snprintf(text, sizeof(text), "%s roughness %.1f", metal.name, r);
+      add("conductor", std::string(text) + " compensated",
+          Conductor(metal.reflectivity, metal.edge, r, true), Energy::kBound,
+          kBoundTolerance, false, r);
+      add("conductor-uncompensated", text,
+          Conductor(metal.reflectivity, metal.edge, r, false), Energy::kBound,
+          kBoundTolerance, true, r);
+    }
+  }
+  for (float r : {0.0f, 0.1f, 0.3f, 1.0f}) {
+    for (float eta : {1.5f, 1.0f / 1.5f, 2.4f}) {
+      std::snprintf(text, sizeof(text), "roughness %.1f eta %.3f", r, eta);
+      add("refraction", text,
+          Dielectric(eta, kWhite, r, lotus::kScatterRefract, false, false),
+          Energy::kLoss, RefractionLossBound(r, eta < 1.0f),
+          r * r >= kMinAlpha, r);
+    }
+    std::snprintf(text, sizeof(text), "roughness %.1f thin", r);
+    add("refraction", text,
+        Dielectric(1.5f, kWhite, r, lotus::kScatterRefract, true, false),
+        Energy::kLoss, LossBound(r), r * r >= kMinAlpha, r);
+  }
+  std::vector<Composed> grid;
+  for (const Composed& c : base) {
+    for (float cos_o : cosines) {
+      Composed at = c;
+      at.cos_o = cos_o;
+      at.code = at.piece.program.Code();
+      grid.push_back(std::move(at));
+    }
+  }
+  return grid;
+}
+
+// Oren-Nayar at roughness 0 is the Lambert lobe, bit for bit.
+int CheckOrenNayarZero() {
+  const std::vector<float> rough = OrenNayar(kTint, 0.0f).program.Code();
+  const std::vector<float> flat = Lambert(kTint).program.Code();
+  Random random(0x0A7E5ull);
+  for (int i = 0; i < 256; ++i) {
+    const Vec3 wi = UniformSphere(random);
+    const std::array<float, 3> wo = WoOf(float(0.05 + 0.95 * random.Uniform()));
+    const Evaluation a = EvaluateCode(rough, wo, wi);
+    const Evaluation b = EvaluateCode(flat, wo, wi);
+    if (a.value[0] != b.value[0] || a.value[1] != b.value[1] ||
+        a.value[2] != b.value[2] || a.pdf != b.pdf) {
+      std::printf("FAIL oren-nayar: roughness 0 is not Lambert at wi "
+          "(%.4f %.4f %.4f)\n", wi.x, wi.y, wi.z);
+      return 1;
+    }
+  }
+  return 0;
+}
+
+constexpr std::size_t kStandardFloats = 35;
+
+struct Standard {
+  std::string colour;
+  std::string variant;
+  float base = 1.0f;
+  Rgb base_color = kWhite;
+  float diffuse_roughness = 0.0f;
+  float metalness = 0.0f;
+  float specular = 1.0f;
+  Rgb specular_color = kWhite;
+  float roughness = 0.2f;
+  double ior = 1.5;
+  float transmission = 0.0f;
+  Rgb transmission_color = kWhite;
+  float extra_roughness = 0.0f;
+  bool thin = false;
+  bool entering = true;
+  float sheen = 0.0f;
+  Rgb sheen_color = kWhite;
+  float sheen_roughness = 0.3f;
+  float coat = 0.0f;
+  Rgb coat_color = kWhite;
+  float coat_roughness = 0.1f;
+  double coat_ior = 1.5;
+  double coat_tilt = 0.0;  // degrees, in the plane of incidence
+  float affect_color = 0.0f;
+  float affect_roughness = 0.0f;
+  float cos_o = 1.0f;
+  // The variant fixes the roughness; the grid does not vary it.
+  bool fixed_roughness = false;
+  std::array<float, kStandardFloats> material{};
+
+  void Pack() {
+    const Normal n = Tilted(coat_tilt);
+    material = {base, base_color[0], base_color[1], base_color[2],
+        diffuse_roughness, metalness, specular, specular_color[0],
+        specular_color[1], specular_color[2], roughness, float(ior),
+        transmission, transmission_color[0], transmission_color[1],
+        transmission_color[2], extra_roughness, thin ? 1.0f : 0.0f,
+        entering ? 1.0f : 0.0f, sheen, sheen_color[0], sheen_color[1],
+        sheen_color[2], sheen_roughness, coat, coat_color[0], coat_color[1],
+        coat_color[2], coat_roughness, float(coat_ior), n[0], n[1], n[2],
+        affect_color, affect_roughness};
+  }
+
+  // Section 3's derived inputs.
+  double Roughen() const {
+    return double(affect_roughness) * coat * coat_roughness;
+  }
+  double MainRoughness() const {
+    return roughness + (1.0 - roughness) * Roughen();
+  }
+  bool Smooth() const { return MainRoughness() * MainRoughness() < kMinAlpha; }
+  double Alpha() const {
+    return std::max(MainRoughness() * MainRoughness(), double(kMinAlpha));
+  }
+  double AlphaT() const {
+    const double r =
+        std::clamp(double(roughness) + double(extra_roughness), 0.0, 1.0);
+    const double mixed = r + (1.0 - r) * Roughen();
+    return mixed * mixed;
+  }
+  double CoatAlpha() const {
+    return std::max(double(coat_roughness) * coat_roughness, double(kMinAlpha));
+  }
+  double Eta() const { return thin || entering ? ior : 1.0 / ior; }
+  bool Transmits() const { return transmission > 0.0f && metalness < 1.0f; }
+  // The refraction is a delta: below the alpha floor, or index-matched.
+  bool DeltaThrough() const {
+    return AlphaT() < kMinAlpha || (!thin && ior == 1.0);
+  }
+
+  bool Grey(const Rgb& c) const { return c[0] == c[1] && c[1] == c[2]; }
+  bool White(const Rgb& c) const {
+    return c[0] == 1.0f && c[1] == 1.0f && c[2] == 1.0f;
+  }
+
+  // Nothing absorbs: a white base at full weight, white tints, the coat
+  // untilted. The metal's share is held to the definition's 0.99.
+  bool Lossless() const {
+    return colour == "white" && base == 1.0f && White(specular_color) &&
+        White(coat_color) && White(transmission_color) &&
+        (sheen == 0.0f || White(sheen_color)) && coat_tilt == 0.0 &&
+        diffuse_roughness == 0.0f;
+  }
+  // The share that refracts through a rough solid's interface loses energy:
+  // single scattering's and, on leaving, total internal reflection's.
+  bool RoughSolidRefraction() const {
+    return Transmits() && !thin && !DeltaThrough();
+  }
+  // A specular weight below 1 on leaving: beyond the critical angle the
+  // rest has no direction (section 6.3).
+  bool PartialInside() const {
+    return Transmits() && !thin && !entering && specular < 1.0f;
+  }
+  bool Furnace() const {
+    return Lossless() && !RoughSolidRefraction() && !PartialInside();
+  }
+
+  std::string Name() const {
+    char text[224];
+    std::snprintf(text, sizeof(text),
+        "standard-surface %s%s%s metalness %.1f roughness %.1f cos_o %.2f",
+        colour.c_str(), variant.empty() ? "" : " ", variant.c_str(), metalness,
+        roughness, cos_o);
+    return text;
+  }
+};
+
+std::vector<Standard> StandardGrid() {
+  struct Colour {
+    const char* name;
+    Rgb value;
+  };
+  const Rgb saturated{0.9f, 0.3f, 0.05f};
+  const Colour colours[] = {{"white", kWhite}, {"grey", {0.5f, 0.5f, 0.5f}},
+      {"saturated", saturated}};
+  std::vector<Standard> grid;
+  // The base: every other input at the definition's default.
+  for (const Colour& colour : colours) {
+    for (float metalness : {0.0f, 0.5f, 1.0f}) {
+      for (float roughness : {0.0f, 0.1f, 0.3f, 0.6f, 1.0f}) {
+        for (float cos_o : {1.0f, 0.3f, 0.05f}) {
+          Standard c;
+          c.colour = colour.name;
+          c.base_color = colour.value;
+          c.metalness = metalness;
+          c.roughness = roughness;
+          c.cos_o = cos_o;
+          c.Pack();
+          grid.push_back(c);
+        }
+      }
+    }
+  }
+  std::vector<Standard> variants;
+  const auto variant = [&](const char* name) -> Standard& {
+    Standard c;
+    c.variant = name;
+    variants.push_back(c);
+    return variants.back();
+  };
+  variant("base 0.5").base = 0.5f;
+  variant("diffuse roughness 1").diffuse_roughness = 1.0f;
+  variant("specular 0").specular = 0.0f;
+  {
+    Standard& c = variant("specular 0.5 tinted");
+    c.specular = 0.5f;
+    c.specular_color = {1.0f, 0.3f, 0.1f};
+  }
+  variant("ior 1").ior = 1.0;
+  variant("ior 1.33").ior = 1.33;
+  variant("ior 2.4").ior = 2.4;
+  {
+    Standard& c = variant("metal tinted edge");
+    c.metalness = 1.0f;
+    c.specular_color = {1.0f, 0.4f, 0.1f};
+  }
+  for (bool entering : {true, false}) {
+    Standard& c = variant(entering ? "glass entering" : "glass leaving");
+    c.transmission = 1.0f;
+    c.entering = entering;
+  }
+  for (bool entering : {true, false}) {
+    Standard& c =
+        variant(entering ? "smooth glass entering" : "smooth glass leaving");
+    c.transmission = 1.0f;
+    c.entering = entering;
+    c.roughness = 0.0f;
+    c.fixed_roughness = true;
+  }
+  {
+    Standard& c = variant("smooth thin wall");
+    c.transmission = 1.0f;
+    c.thin = true;
+    c.roughness = 0.0f;
+    c.fixed_roughness = true;
+  }
+  {
+    Standard& c = variant("glass half tinted");
+    c.transmission = 0.5f;
+    c.transmission_color = {0.9f, 0.7f, 0.4f};
+  }
+  {
+    Standard& c = variant("thin wall");
+    c.transmission = 1.0f;
+    c.thin = true;
+  }
+  {
+    Standard& c = variant("glass extra roughness 0.3");
+    c.transmission = 1.0f;
+    c.extra_roughness = 0.3f;
+  }
+  {
+    Standard& c = variant("thin wall extra roughness -0.2");
+    c.transmission = 1.0f;
+    c.thin = true;
+    c.extra_roughness = -0.2f;
+  }
+  {
+    Standard& c = variant("glass specular 0.5");
+    c.transmission = 1.0f;
+    c.specular = 0.5f;
+  }
+  {
+    Standard& c = variant("glass index 1");
+    c.transmission = 1.0f;
+    c.ior = 1.0;
+  }
+  variant("sheen 1").sheen = 1.0f;
+  {
+    Standard& c = variant("sheen 0.5 coloured roughness 0.1");
+    c.sheen = 0.5f;
+    c.sheen_color = saturated;
+    c.sheen_roughness = 0.1f;
+  }
+  {
+    Standard& c = variant("sheen 1 roughness 1");
+    c.sheen = 1.0f;
+    c.sheen_roughness = 1.0f;
+  }
+  variant("coat 1").coat = 1.0f;
+  {
+    Standard& c = variant("coat 0.5 roughness 0.3 index 1.8 tinted");
+    c.coat = 0.5f;
+    c.coat_roughness = 0.3f;
+    c.coat_ior = 1.8;
+    c.coat_color = {0.9f, 0.5f, 0.2f};
+  }
+  {
+    Standard& c = variant("coat 1 roughness 1 index 1.3");
+    c.coat = 1.0f;
+    c.coat_roughness = 1.0f;
+    c.coat_ior = 1.3;
+  }
+  {
+    Standard& c = variant("coat 1 smooth over metal");
+    c.coat = 1.0f;
+    c.coat_roughness = 0.0f;
+    c.metalness = 1.0f;
+  }
+  for (double tilt : {15.0, 45.0}) {
+    char name[48];
+    std::snprintf(name, sizeof(name), "coat tilt %.0f", tilt);
+    Standard& c = variant(name);
+    c.coat = 1.0f;
+    c.coat_roughness = 0.3f;
+    c.coat_tilt = tilt;
+  }
+  {
+    Standard& c = variant("coat effects");
+    c.coat = 1.0f;
+    c.coat_roughness = 0.5f;
+    c.affect_color = 1.0f;
+    c.affect_roughness = 1.0f;
+  }
+  {
+    Standard& c = variant("all");
+    c.base = 0.9f;
+    c.diffuse_roughness = 0.4f;
+    c.metalness = 0.3f;
+    c.specular = 0.8f;
+    c.specular_color = {1.0f, 0.8f, 0.6f};
+    c.ior = 1.8;
+    c.transmission = 0.4f;
+    c.transmission_color = {0.8f, 0.9f, 1.0f};
+    c.extra_roughness = 0.1f;
+    c.sheen = 0.6f;
+    c.sheen_color = {0.3f, 0.5f, 0.8f};
+    c.sheen_roughness = 0.5f;
+    c.coat = 0.7f;
+    c.coat_color = {1.0f, 0.9f, 0.7f};
+    c.coat_roughness = 0.2f;
+    c.coat_ior = 1.6;
+    c.coat_tilt = 10.0;
+    c.affect_color = 0.5f;
+    c.affect_roughness = 0.5f;
+  }
+  const Colour variant_colours[] = {{"white", kWhite}, {"saturated", saturated}};
+  for (const Standard& v : variants) {
+    for (const Colour& colour : variant_colours) {
+      for (float roughness : {0.1f, 0.6f}) {
+        if (v.fixed_roughness && roughness != 0.1f) continue;
+        for (float cos_o : {1.0f, 0.3f, 0.05f}) {
+          Standard c = v;
+          c.colour = colour.name;
+          c.base_color = colour.value;
+          if (!v.fixed_roughness) c.roughness = roughness;
+          c.cos_o = cos_o;
+          c.Pack();
+          grid.push_back(c);
+        }
+      }
+    }
+  }
+  return grid;
+}
+
+enum class StandardLayout { Fixed, Stored, Compact };
+
+Evaluation EvaluateStandard(const Standard& c, Vec3 wi,
+    StandardLayout layout = StandardLayout::Fixed) {
+  std::array<float, kStandardFloats> material = c.material;
+  std::array<float, 3> wo = WoOf(c.cos_o);
+  std::array<float, 3> direction{float(wi.x), float(wi.y), float(wi.z)};
+  std::array<float, 4> result{};
+  LotusProbeStandardEvaluate(material.data(), AlbedoData(), wo.data(),
+      direction.data(), static_cast<int>(layout), result.data());
+  return {{result[0], result[1], result[2]}, result[3]};
+}
+
+Sample DrawStandard(const Standard& c, std::array<float, 3> u) {
+  std::array<float, kStandardFloats> material = c.material;
+  std::array<float, 3> wo = WoOf(c.cos_o);
+  std::array<float, 9> result{};
+  Sample s;
+  s.success = LotusProbeStandardSample(material.data(), AlbedoData(),
+      wo.data(), u.data(), result.data()) != 0;
+  s.wi_float = {result[0], result[1], result[2]};
+  s.wi = {result[0], result[1], result[2]};
+  s.weight = {result[3], result[4], result[5]};
+  s.pdf = result[6];
+  s.delta = result[7] != 0.0f;
+  s.transmitted = result[8] != 0.0f;
+  return s;
+}
+
+Target MakeStandardTarget(const Standard& c) {
+  Target t;
+  t.name = c.Name();
+  const std::array<float, 3> wo = WoOf(c.cos_o);
+  t.wo = {wo[0], wo[1], wo[2]};
+  t.evaluate = [&c](Vec3 wi) { return EvaluateStandard(c, wi); };
+  t.draw = [&c](std::array<float, 3> u) { return DrawStandard(c, u); };
+  t.mixture_ratio = true;
+  t.alpha = c.Alpha();
+  const Vec3 normal{0.0, 0.0, 1.0};
+  const Vec3 mirror{-t.wo.x, -t.wo.y, t.wo.z};
+  t.peaks.push_back(Psi(mirror));
+  if (c.Transmits()) {
+    Vec3 through{mirror.x, mirror.y, -mirror.z};
+    bool has_through = true;
+    if (!c.thin) {
+      has_through = Refract(t.wo, normal, c.Eta(), through);
+      t.transmit_energy = c.Eta() * c.Eta();
+    }
+    if (c.DeltaThrough()) {
+      if (c.thin) through = -1.0 * t.wo;
+      if (has_through) t.delta_directions.push_back(through);
+    } else {
+      t.alpha = std::min(t.alpha, c.AlphaT());
+      if (has_through) t.peaks.push_back(Psi(through));
+    }
+  }
+  const Vec3 n = ToVec(Tilted(c.coat_tilt));
+  if (c.coat > 0.0f && Dot(t.wo, n) > 0.0) {
+    t.alpha = std::min(t.alpha, c.CoatAlpha());
+    t.peaks.push_back(Psi(2.0 * Dot(t.wo, n) * n - t.wo));
+  }
+  t.statistics = t.alpha >= 0.01;
+  return t;
+}
+
+// The furnace's tolerance: the compensated lobes' and each of three layers'
+// table error. The metal's share may fall short by the definition's clamp
+// of its reflectivity at 0.99 and by its Fresnel term's dip before grazing.
+constexpr double kStandardFurnace = 3.0 * kLayerFurnace + kCompensatedFurnace;
+constexpr double kStandardMetalShortfall = 0.02;
+
+// The white furnace and the energy bound. Returns the deviation from 1 of a
+// furnace configuration, and otherwise the loss.
+double CheckStandardEnergy(const Standard& c, Result& r, const Target& t) {
+  const bool furnace = c.Furnace();
+  double worst = 0.0;
+  for (int k = 0; k < 3; ++k) {
+    const double a = r.albedo[k];
+    const double noise = 5.0 * r.albedo_se[k];
+    char text[160];
+    if (a > 1.0 + (furnace ? kStandardFurnace : kBoundTolerance) + noise) {
+      std::snprintf(text, sizeof(text), "energy bound: albedo %.6f (se %.2g)",
+          a, r.albedo_se[k]);
+      Fail(r, t, text);
+      break;
+    }
+    if (!furnace) {
+      worst = std::max(worst, 1.0 - a);
+      continue;
+    }
+    worst = std::max(worst, std::abs(a - 1.0));
+    const double shortfall = kStandardMetalShortfall * c.metalness;
+    if (1.0 - a > kStandardFurnace + shortfall + noise) {
+      std::snprintf(text, sizeof(text), "furnace: albedo %.6f (se %.2g)", a,
+          r.albedo_se[k]);
+      Fail(r, t, text);
+      break;
+    }
+  }
+  return worst;
+}
+
+// The node definition's closure, written from
+// ND_standard_surface_surfaceshader 1.0.1's graph with anisotropy, subsurface
+// and thin film at their defaults and the MaterialX specification's lobes,
+// in double precision and sharing no code with the shaders:
+//
+//   layer(dielectric_bsdf(R, coat, coat_IOR),
+//     mix(layer(dielectric_bsdf(R, specular, specular_IOR),
+//               mix(layer(sheen_bsdf, oren_nayar_diffuse),
+//                   dielectric_bsdf(T), transmission)),
+//         conductor_bsdf(artistic_ior), metalness) * mix(1, coat_color, coat))
+//
+// with GGX, the height-correlated Smith term, the dielectric's and the
+// conductor's Fresnel terms, multiple scattering compensation
+// 1 + F0 (1 - E1) / E1 and each layer's 1 - E_top, in the readings the
+// contract states: the refraction has no Fresnel term of its own and takes
+// what the reflection's albedo leaves (section 6.3), a smooth interface's
+// albedo is its Fresnel reflectance, the reflecting lobes' alpha has Lotus's
+// floor, a rough thin wall's transmission is the compensated mirrored lobe,
+// a reflecting lobe sends nothing below the shading normal, and the sheen is
+// normalized where its albedo exceeds 1.
+struct StandardOracle {
+  const Standard& c;
+  Vec3 wo;
+  GgxOracle base;
+  Vec3 coat_normal;
+  Vec3 coat_tangent;
+  GgxOracle coat;
+  // A rough thin wall's transmission lobe.
+  GgxOracle through;
+  double specular_scale = 0.0;  // the weight times the compensation
+  double specular_dim = 0.0;
+  double coat_scale = 0.0;
+  double coat_dim = 0.0;
+  double sheen_roughness = 1.0;
+  double sheen_scale = 0.0;
+  double sheen_dim = 0.0;
+  std::array<double, 3> n{}, k{}, diffuse{};
+
+  Vec3 ToCoat(Vec3 w) const {
+    return {Dot(w, coat_tangent), w.y, Dot(w, coat_normal)};
+  }
+
+  double Interface(double cosine) const {
+    const double r = DielectricFresnel(cosine, c.Eta());
+    return c.thin ? 2.0 * r / (1.0 + r) : r;
+  }
+
+  static Vec3 Below() { return {0.0, 0.0, -1.0}; }
+
+  StandardOracle(const Standard& c_in, Vec3 wo_in)
+      : c(c_in), wo(wo_in), base(c_in.Alpha(), wo_in, c_in.Eta(), c_in.thin),
+        coat_normal(ToVec(Tilted(c_in.coat_tilt))),
+        coat_tangent(GltfOracle::CoatTangent(c_in.coat_tilt)),
+        coat(c_in.CoatAlpha(), c_in.coat > 0.0f ? ToCoat(wo_in) : Below(),
+            c_in.coat_ior, false),
+        through(std::max(c_in.AlphaT(), double(kMinAlpha)),
+            c_in.thin && c_in.Transmits() && !c_in.DeltaThrough() ? wo_in
+                                                                  : Below()) {
+    if (c.specular > 0.0f && c.ior != 1.0) {
+      if (c.Smooth()) {
+        specular_scale = c.specular;
+        specular_dim = std::clamp(c.specular * Interface(wo.z), 0.0, 1.0);
+      } else {
+        specular_scale = c.specular * base.Compensation(Interface(1.0));
+        specular_dim = std::clamp(specular_scale * base.ed, 0.0, 1.0);
+      }
+    }
+    if (c.coat > 0.0f && c.coat_ior != 1.0 && coat.wo.z > 0.0) {
+      coat_scale =
+          c.coat * coat.Compensation(DielectricFresnel(1.0, c.coat_ior));
+      coat_dim = std::clamp(coat_scale * coat.ed, 0.0, 1.0);
+    }
+    if (c.sheen > 0.0f) {
+      sheen_roughness = std::max(double(c.sheen_roughness), 0.005);
+      const double e = SheenAlbedo(sheen_roughness, wo);
+      sheen_scale = c.sheen * (e > 1.0 ? 1.0 / e : 1.0);
+      sheen_dim = std::clamp(c.sheen * std::min(e, 1.0), 0.0, 1.0);
+    }
+    const double gamma =
+        1.0 + std::clamp(double(c.coat), 0.0, 1.0) * c.affect_color;
+    for (int j = 0; j < 3; ++j) {
+      ArtisticIor(double(c.base) * c.base_color[j],
+          std::clamp(double(c.specular) * c.specular_color[j], 0.0, 1.0), n[j],
+          k[j]);
+      diffuse[j] = c.base * std::pow(double(c.base_color[j]), gamma);
+    }
+  }
+
+  // Walter et al.'s rough refraction without its Fresnel term, in radiance
+  // mode: f * |cos(theta_i)| toward wi.z < 0.
+  double Refraction(Vec3 wi) const {
+    const double alpha = c.AlphaT();
+    const double eta = c.Eta();
+    Vec3 h = Normalize(wo + eta * wi);
+    if (h.z < 0.0) h = -1.0 * h;
+    const double cos_oh = Dot(wo, h), cos_ih = Dot(wi, h);
+    if (!(cos_oh > 0.0) || !(cos_ih < 0.0)) return 0.0;
+    const double denominator = cos_ih + cos_oh / eta;
+    const double g2 =
+        1.0 / (1.0 + SmithLambda(wo, alpha) + SmithLambda(wi, alpha));
+    return GgxDistribution(h, alpha) * g2 * cos_oh * -cos_ih /
+        (wo.z * denominator * denominator) / (eta * eta);
+  }
+
+  double Value(int j, Vec3 wi) const {
+    const bool up = wi.z > 0.0;
+    double cos_oh = 0.0;
+    const double reflection = base.Reflection(wi, cos_oh);
+    const double r0 =
+        ((n[j] - 1.0) * (n[j] - 1.0) + k[j] * k[j]) /
+        ((n[j] + 1.0) * (n[j] + 1.0) + k[j] * k[j]);
+    const double metal = base.Compensation(r0) *
+        ConductorFresnel(cos_oh, n[j], k[j]) * reflection;
+    const double specular =
+        specular_scale * c.specular_color[j] * Interface(cos_oh) * reflection;
+
+    double diffuse_value = 0.0;
+    double sheen_value = 0.0;
+    if (up) {
+      const double sigma2 = double(c.diffuse_roughness) * c.diffuse_roughness;
+      const double a = 1.0 - 0.5 * sigma2 / (sigma2 + 0.33);
+      const double b = 0.45 * sigma2 / (sigma2 + 0.09);
+      const double s = Dot(wi, wo) - wi.z * wo.z;
+      diffuse_value = diffuse[j] * wi.z / kPi *
+          (a + (s > 0.0 ? b * s / std::max(wi.z, wo.z) : 0.0));
+      if (sheen_scale > 0.0) {
+        sheen_value = c.sheen_color[j] * sheen_scale *
+            SheenValue(sheen_roughness, wo, wi);
+      }
+    }
+    double transmitted = 0.0;
+    if (!up && c.transmission > 0.0f && !c.DeltaThrough()) {
+      if (c.thin) {
+        transmitted = c.transmission_color[j] * through.Compensation(1.0) *
+            through.Specular(1.0, 1.0, {wi.x, wi.y, -wi.z});
+      } else {
+        transmitted = c.transmission_color[j] * Refraction(wi);
+      }
+    }
+    const double inner =
+        (1.0 - c.transmission) *
+            ((1.0 - sheen_dim) * diffuse_value + sheen_value) +
+        c.transmission * transmitted;
+    double value = c.metalness * metal +
+        (1.0 - c.metalness) * (specular + (1.0 - specular_dim) * inner);
+    value *= (1.0 - c.coat + c.coat * c.coat_color[j]) * (1.0 - coat_dim);
+    if (coat_scale > 0.0 && up) {
+      double coat_oh = 0.0;
+      const double coat_reflection = coat.Reflection(ToCoat(wi), coat_oh);
+      value += coat_scale * DielectricFresnel(coat_oh, c.coat_ior) *
+          coat_reflection;
+    }
+    return value;
+  }
+};
+
+// The oracle comparison's tolerances. From inside a solid the reflection's
+// albedo is read from the table's leaving sheet, whose error reaches 1.2e-2
+// just inside the critical angle, and single precision limits a rough
+// refraction's value to about 1e-2 (BSDF API assertion 6).
+constexpr double kStandardLeavingRelative = 3.0e-2;
+constexpr double kStandardRefractionRelative = 2.0e-2;
+
+// Whether single precision resolves the near-mirror lobes' values at wi.
+bool StandardResolved(const Standard& c, const StandardOracle& oracle,
+    Vec3 wi) {
+  const Vec3 up{wi.x, wi.y, std::abs(wi.z)};
+  if (oracle.base.alpha < 0.01 &&
+      GgxDistribution(Normalize(oracle.wo + up), oracle.base.alpha) > 10.0) {
+    return false;
+  }
+  if (c.coat > 0.0f && oracle.coat.alpha < 0.01 && oracle.coat.wo.z > 0.0) {
+    const Vec3 local = oracle.ToCoat(wi);
+    if (local.z > 0.0 && GgxDistribution(Normalize(oracle.coat.wo + local),
+                             oracle.coat.alpha) > 10.0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Returns the worst relative deviation from the oracle.
+double CheckStandardOracle(const Standard& c, Result& r, const Target& t,
+    std::uint64_t seed) {
+  const StandardOracle oracle(c, t.wo);
+  Random random(seed);
+  double worst = 0.0;
+  for (int i = 0; i < 96; ++i) {
+    Vec3 wi = UniformSphere(random);
+    if (i % 2 == 1 && t.alpha >= 0.01) {
+      const Sample s = DrawStandard(c,
+          {random.Uniform(), random.Uniform(), random.Uniform()});
+      if (!s.success || s.delta) continue;
+      wi = s.wi;
+    }
+    if (!StandardResolved(c, oracle, wi)) continue;
+    double relative = kOracleRelative;
+    if (!c.thin && !c.entering) relative = kStandardLeavingRelative;
+    if (wi.z < 0.0 && !c.thin) {
+      relative = std::max(relative, kStandardRefractionRelative);
+    }
+    const Evaluation actual = EvaluateStandard(c, wi);
+    for (int j = 0; j < 3; ++j) {
+      const double expected = oracle.Value(j, wi);
+      const double error = std::abs(actual.value[j] - expected);
+      const double allowed = relative * std::abs(expected) + kOracleAbsolute;
+      worst = std::max(worst,
+          error / std::max(std::abs(expected), kOracleAbsolute / relative));
+      if (error > allowed) {
+        char text[224];
+        std::snprintf(text, sizeof(text),
+            "oracle: value %.6g, definition %.6g at wi (%.4f %.4f %.4f)",
+            actual.value[j], expected, wi.x, wi.y, wi.z);
+        Fail(r, t, text);
+        return worst;
+      }
+    }
+  }
+  return worst;
+}
+
+// A stored surface's closure: rebuilt from the terms as the surface packs
+// them, it has the original's value and density on the reflection side.
+double CheckStandardStored(const Standard& c, Result& r, const Target& t,
+    std::uint64_t seed) {
+  const StandardOracle oracle(c, t.wo);
+  Random random(seed);
+  double worst = 0.0;
+  for (int i = 0; i < 64; ++i) {
+    Vec3 wi = UniformSphere(random);
+    if (i % 2 == 1) {
+      const Sample s = DrawStandard(c,
+          {random.Uniform(), random.Uniform(), random.Uniform()});
+      if (!s.success || s.delta) continue;
+      wi = s.wi;
+    }
+    const Evaluation built = EvaluateStandard(c, wi);
+    const Evaluation compact = EvaluateStandard(c, wi, StandardLayout::Compact);
+    if (compact.pdf != built.pdf || compact.value[0] != built.value[0] ||
+        compact.value[1] != built.value[1] || compact.value[2] != built.value[2]) {
+      Fail(r, t, "fixed and compact Standard Surface closures differ");
+      return 1.0;
+    }
+    if (!(wi.z > 0.0)) continue;
+    if (c.coat_tilt != 0.0 && !StandardResolved(c, oracle, wi)) continue;
+    const Evaluation stored = EvaluateStandard(c, wi, StandardLayout::Stored);
+    double error = std::abs(stored.pdf - built.pdf) /
+        std::max(std::abs(built.pdf), 1.0e-6);
+    for (int j = 0; j < 3; ++j) {
+      error = std::max(error, std::abs(stored.value[j] - built.value[j]) /
+          std::max(std::abs(built.value[j]), 1.0e-6));
+    }
+    worst = std::max(worst, error);
+    if (error > (c.coat_tilt != 0.0 ? 1.0e-4 : 1.0e-5)) {
+      char text[224];
+      std::snprintf(text, sizeof(text),
+          "stored: value %.6g pdf %.6g, built %.6g %.6g at wi (%.4f %.4f %.4f)",
+          stored.value[0], stored.pdf, built.value[0], built.pdf, wi.x, wi.y,
+          wi.z);
+      Fail(r, t, text);
+      return worst;
+    }
+  }
+  return worst;
+}
+
+// Emission under a coat (section 6.5) against the definition's
+// mix(1, coat_color (1 - F0) (1 - (1 - mu)^5), coat), and the conductor's
+// reflectance at normal incidence against the artistic index's reflectivity.
+int CheckStandardFormulas() {
+  int failed = 0;
+  const Rgb color{0.9f, 0.5f, 0.2f};
+  for (float coat : {0.0f, 0.4f, 1.0f}) {
+    for (float ior : {1.0f, 1.5f, 2.2f}) {
+      for (float mu : {1.0f, 0.6f, 0.2f, 0.0f}) {
+        std::array<float, 3> tint = color;
+        std::array<float, 3> result{};
+        LotusProbeStandardEmission(coat, tint.data(), ior, mu, result.data());
+        const double root = (1.0 - ior) / (1.0 + ior);
+        const double through =
+            (1.0 - root * root) * (1.0 - std::pow(1.0 - double(mu), 5.0));
+        for (int j = 0; j < 3; ++j) {
+          const double expected = 1.0 - coat + coat * color[j] * through;
+          if (std::abs(result[j] - expected) > 1.0e-5) {
+            std::printf("FAIL standard-surface emission: %.6f, definition "
+                "%.6f at coat %.1f index %.1f mu %.1f\n", result[j], expected,
+                coat, ior, mu);
+            ++failed;
+          }
+        }
+      }
+    }
+  }
+  for (double reflectivity : {0.0, 0.04, 0.5, 0.9, 1.0}) {
+    for (double edge : {0.0, 0.3, 1.0}) {
+      double n = 0.0, k = 0.0;
+      ArtisticIor(reflectivity, edge, n, k);
+      const double expected = std::min(reflectivity, 0.99);
+      // An edge colour of 0 at a reflectivity of 0 is index 1 without
+      // extinction: nothing reflects.
+      if (std::abs(ConductorFresnel(1.0, n, k) - expected) > 1.0e-9) {
+        std::printf("FAIL conductor: reflectance %.9f at normal incidence, "
+            "reflectivity %.9f\n", ConductorFresnel(1.0, n, k), expected);
+        ++failed;
+      }
+    }
+  }
+  return failed;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   const std::vector<Config> full = Grid();
   const std::vector<Composed> composed_full = ComposedGrid();
   const std::vector<Gltf> gltf_full = GltfGrid();
+  const std::vector<Composed> lobes_full = LobeGrid();
+  const std::vector<Standard> standard_full = StandardGrid();
   // Targets refer to their configurations, which stay in place from here.
-  std::vector<std::size_t> indices(full.size());
-  for (std::size_t i = 0; i < indices.size(); ++i) indices[i] = i;
-  std::vector<std::size_t> composed(composed_full.size());
-  for (std::size_t i = 0; i < composed.size(); ++i) composed[i] = i;
-  std::vector<std::size_t> gltf(gltf_full.size());
-  for (std::size_t i = 0; i < gltf.size(); ++i) gltf[i] = i;
+  const auto all = [](std::size_t count) {
+    std::vector<std::size_t> indices(count);
+    for (std::size_t i = 0; i < count; ++i) indices[i] = i;
+    return indices;
+  };
+  std::vector<std::size_t> indices = all(full.size());
+  std::vector<std::size_t> composed = all(composed_full.size());
+  std::vector<std::size_t> gltf = all(gltf_full.size());
+  std::vector<std::size_t> lobes = all(lobes_full.size());
+  std::vector<std::size_t> standard = all(standard_full.size());
   bool tables = true;
+  const std::string mode = argc >= 2 ? argv[1] : "";
   // --only <index>: one preview configuration with its bins, for diagnosis.
   // --composed <family>: the composed configurations of one family.
-  if (argc == 3 && std::string(argv[1]) == "--only") {
+  // --gltf: the glTF PBR configurations.
+  // --standard [variant]: Standard Surface's lobes and configurations, or
+  // the configurations of one variant.
+  // --tables: the tables alone.
+  if (!mode.empty()) {
+    if (mode != "--only") indices.clear();
+    if (mode != "--composed") composed.clear();
+    if (mode != "--gltf") gltf.clear();
+    if (mode != "--standard") {
+      lobes.clear();
+      standard.clear();
+    }
+    tables = mode == "--tables";
+  }
+  if (argc == 3 && mode == "--only") {
     indices = {std::stoul(argv[2])};
-    composed.clear();
-    gltf.clear();
-    tables = false;
     g_dump_bins = true;
   }
-  if (argc == 3 && std::string(argv[1]) == "--composed") {
-    indices.clear();
+  if (argc == 3 && mode == "--composed") {
     composed.clear();
-    gltf.clear();
-    tables = false;
     for (std::size_t i = 0; i < composed_full.size(); ++i) {
       if (composed_full[i].family == argv[2]) composed.push_back(i);
     }
+    lobes.clear();
+    for (std::size_t i = 0; i < lobes_full.size(); ++i) {
+      if (lobes_full[i].family == argv[2]) lobes.push_back(i);
+    }
   }
-  // --gltf: the glTF PBR configurations.
-  if (argc == 2 && std::string(argv[1]) == "--gltf") {
-    indices.clear();
-    composed.clear();
-    tables = false;
-  }
-  if (argc == 2 && std::string(argv[1]) == "--tables") {
-    indices.clear();
-    composed.clear();
-    gltf.clear();
+  if (argc == 4 && mode == "--standard") g_dump_bins = true;
+  if (argc >= 3 && mode == "--standard") {
+    lobes.clear();
+    standard.clear();
+    for (std::size_t i = 0; i < standard_full.size(); ++i) {
+      if (standard_full[i].variant == argv[2]) standard.push_back(i);
+    }
   }
   // The significance is section 7.3's, corrected for every configuration
   // with statistics in the full run, so a partial run tests the same.
@@ -2285,29 +3188,62 @@ int main(int argc, char** argv) {
   for (const Gltf& c : gltf_full) {
     statistics_configs += MakeGltfTarget(c).statistics ? 1 : 0;
   }
+  for (const Composed& c : lobes_full) {
+    statistics_configs += MakeComposedTarget(c).statistics ? 1 : 0;
+  }
+  for (const Standard& c : standard_full) {
+    statistics_configs += MakeStandardTarget(c).statistics ? 1 : 0;
+  }
   const double chi2_significance = 0.01 / statistics_configs;
-  // Each configuration's sequence is seeded by its index: the preview grid's
-  // first, then the composed configurations'.
+  // Each configuration's sequence is seeded by its index over the grids in
+  // this order, so adding a grid leaves the earlier ones' sequences alone.
   std::vector<Target> targets;
   std::vector<std::uint64_t> seeds;
+  std::size_t offset = 0;
+  const auto seed_of = [&](std::size_t i) {
+    return 0x10705B5DFull * (offset + i + 1);
+  };
   for (std::size_t i : indices) {
     targets.push_back(MakePreviewTarget(full.at(i)));
-    seeds.push_back(0x10705B5DFull * (i + 1));
+    seeds.push_back(seed_of(i));
   }
+  offset += full.size();
   const std::size_t first_composed = targets.size();
   for (std::size_t i : composed) {
     targets.push_back(MakeComposedTarget(composed_full[i]));
-    seeds.push_back(0x10705B5DFull * (full.size() + i + 1));
+    seeds.push_back(seed_of(i));
   }
+  offset += composed_full.size();
   const std::size_t first_gltf = targets.size();
   for (std::size_t i : gltf) {
     targets.push_back(MakeGltfTarget(gltf_full[i]));
-    seeds.push_back(
-        0x10705B5DFull * (full.size() + composed_full.size() + i + 1));
+    seeds.push_back(seed_of(i));
+  }
+  offset += gltf_full.size();
+  const std::size_t first_lobes = targets.size();
+  for (std::size_t i : lobes) {
+    targets.push_back(MakeComposedTarget(lobes_full[i]));
+    seeds.push_back(seed_of(i));
+  }
+  offset += lobes_full.size();
+  const std::size_t first_standard = targets.size();
+  for (std::size_t i : standard) {
+    targets.push_back(MakeStandardTarget(standard_full[i]));
+    seeds.push_back(seed_of(i));
   }
   if (targets.size() == 1) {
     std::printf("%s\n", targets[0].name.c_str());
   }
+  // The composed configuration a target is, in either of its grids.
+  const auto composed_at = [&](std::size_t i) -> const Composed* {
+    if (i >= first_composed && i < first_gltf) {
+      return &composed_full[composed[i - first_composed]];
+    }
+    if (i >= first_lobes && i < first_standard) {
+      return &lobes_full[lobes[i - first_lobes]];
+    }
+    return nullptr;
+  };
 
   std::vector<Result> results(targets.size());
   struct Measures {
@@ -2321,7 +3257,20 @@ int main(int argc, char** argv) {
     pool.emplace_back([&] {
       for (std::size_t i; (i = next.fetch_add(1)) < targets.size();) {
         Result r = Run(targets[i], seeds[i], chi2_significance);
-        if (i >= first_gltf) {
+        if (i >= first_standard) {
+          const Standard& c = standard_full[standard[i - first_standard]];
+          measures[i].energy = CheckStandardEnergy(c, r, targets[i]);
+          measures[i].structure =
+              CheckStandardOracle(c, r, targets[i], seeds[i] + 1);
+          measures[i].reciprocity =
+              CheckStandardStored(c, r, targets[i], seeds[i] + 2);
+        } else if (const Composed* lobe = composed_at(i)) {
+          measures[i].energy = CheckEnergy(*lobe, r, targets[i]);
+          measures[i].reciprocity =
+              CheckReciprocity(*lobe, r, targets[i], seeds[i] + 1);
+          measures[i].structure =
+              CheckStructure(*lobe, r, targets[i], seeds[i] + 2);
+        } else if (i >= first_gltf) {
           const Gltf& c = gltf_full[gltf[i - first_gltf]];
           measures[i].energy = CheckGltfEnergy(c, r, targets[i]);
           measures[i].structure =
@@ -2329,12 +3278,6 @@ int main(int argc, char** argv) {
           measures[i].reciprocity =
               CheckGltfStored(c, r, targets[i], seeds[i] + 2);
           CheckGltfDefaults(c, r, targets[i], seeds[i] + 3);
-        } else if (i >= first_composed) {
-          const Composed& c = composed_full[composed[i - first_composed]];
-          measures[i].energy = CheckEnergy(c, r, targets[i]);
-          measures[i].reciprocity =
-              CheckReciprocity(c, r, targets[i], seeds[i] + 1);
-          measures[i].structure = CheckStructure(c, r, targets[i], seeds[i] + 2);
         }
         results[i] = std::move(r);
       }
@@ -2368,9 +3311,12 @@ int main(int argc, char** argv) {
     capped += r.capped;
   }
   std::printf("lotus-bsdf-test: %zu configurations (%zu preview, %zu composed, "
-      "%zu glTF PBR; %d with statistics), %d samples each\n",
-      targets.size(), first_composed, first_gltf - first_composed,
-      targets.size() - first_gltf, with_statistics, kSamples);
+      "%zu glTF PBR, %zu Standard Surface; %d with statistics), %d samples "
+      "each\n",
+      targets.size(), first_composed,
+      first_gltf - first_composed + first_standard - first_lobes,
+      first_lobes - first_gltf, targets.size() - first_standard,
+      with_statistics, kSamples);
   std::printf("  1 pointwise: max relative pdf error %.3g, max mixture-ratio error %.3g\n",
       max_pdf_error, max_ratio_error);
   std::printf("  2 estimator: max |mean - integral| / se %.2f\n", max_sigma);
@@ -2388,26 +3334,28 @@ int main(int argc, char** argv) {
     Energy kind = Energy::kBound;
   };
   std::vector<Family> families;
-  for (std::size_t i = first_composed; i < first_gltf; ++i) {
-    const Composed& c = composed_full[composed[i - first_composed]];
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    const Composed* c = composed_at(i);
+    if (c == nullptr) continue;
     auto it = std::find_if(families.begin(), families.end(),
-        [&](const Family& f) { return f.name == c.family; });
+        [&](const Family& f) { return f.name == c->family; });
     if (it == families.end()) {
-      families.push_back({c.family});
+      families.push_back({c->family});
       it = families.end() - 1;
     }
     ++it->count;
-    if (c.energy != Energy::kBound) it->kind = c.energy;
+    if (c->energy != Energy::kBound) it->kind = c->energy;
     it->energy = std::max(it->energy, measures[i].energy);
     it->reciprocity = std::max(it->reciprocity, measures[i].reciprocity);
     it->structure = std::max(it->structure, measures[i].structure);
   }
   // The measured losses by family and roughness.
-  for (std::size_t i = first_composed; i < first_gltf; ++i) {
-    const Composed& c = composed_full[composed[i - first_composed]];
-    if (c.energy != Energy::kLoss) continue;
+  for (std::size_t i = 0; i < targets.size(); ++i) {
+    const Composed* c = composed_at(i);
+    if (c == nullptr || c->energy != Energy::kLoss) continue;
     std::printf("    loss %-22s roughness %.1f cos_o %.2f: %.4f (%s)\n",
-        c.family.c_str(), c.roughness, c.cos_o, measures[i].energy, c.label.c_str());
+        c->family.c_str(), c->roughness, c->cos_o, measures[i].energy,
+        c->label.c_str());
   }
   for (const Family& f : families) {
     const char* kind = f.kind == Energy::kFurnace ? "|albedo - 1|"
@@ -2417,9 +3365,9 @@ int main(int argc, char** argv) {
   }
 
   // glTF PBR's measures (docs/design/GLTF_PBR.md section 8.1).
-  if (first_gltf < targets.size()) {
+  if (first_gltf < first_lobes) {
     double furnace = 0.0, bound = 0.0, oracle = 0.0, stored = 0.0;
-    for (std::size_t i = first_gltf; i < targets.size(); ++i) {
+    for (std::size_t i = first_gltf; i < first_lobes; ++i) {
       const Gltf& c = gltf_full[gltf[i - first_gltf]];
       (c.Furnace() ? furnace : bound) =
           std::max(c.Furnace() ? furnace : bound, measures[i].energy);
@@ -2428,7 +3376,54 @@ int main(int argc, char** argv) {
     }
     std::printf("  gltf-pbr               %4zu: max |albedo - 1| %.3g (furnace), "
         "albedo - 1 %.3g, definition oracle %.3g, stored closure %.2g\n",
-        targets.size() - first_gltf, furnace, bound, oracle, stored);
+        first_lobes - first_gltf, furnace, bound, oracle, stored);
+  }
+
+  // Standard Surface's measures (docs/design/STANDARD_SURFACE.md section
+  // 7.2): the furnace's deviation, the largest excess over 1 elsewhere, and
+  // the loss of each variant that refracts through a rough solid interface.
+  if (first_standard < targets.size()) {
+    double furnace = 0.0, excess = 0.0, oracle = 0.0, stored = 0.0;
+    struct Loss {
+      std::string variant;
+      float roughness = 0.0f;
+      double loss = 0.0;
+    };
+    std::vector<Loss> losses;
+    for (std::size_t i = first_standard; i < targets.size(); ++i) {
+      const Standard& c = standard_full[standard[i - first_standard]];
+      const Result& r = results[i];
+      if (c.Furnace()) {
+        furnace = std::max(furnace, measures[i].energy);
+      } else {
+        excess = std::max(
+            {excess, r.albedo[0] - 1.0, r.albedo[1] - 1.0, r.albedo[2] - 1.0});
+      }
+      if (c.Lossless() && c.RoughSolidRefraction() && !c.PartialInside()) {
+        auto it = std::find_if(losses.begin(), losses.end(),
+            [&](const Loss& l) {
+              return l.variant == c.variant && l.roughness == c.roughness;
+            });
+        if (it == losses.end()) {
+          losses.push_back({c.variant, c.roughness, 0.0});
+          it = losses.end() - 1;
+        }
+        it->loss = std::max(it->loss, measures[i].energy);
+      }
+      oracle = std::max(oracle, measures[i].structure);
+      stored = std::max(stored, measures[i].reciprocity);
+    }
+    for (const Loss& l : losses) {
+      std::printf("    loss standard-surface %-28s roughness %.1f: %.4f\n",
+          l.variant.c_str(), l.roughness, l.loss);
+    }
+    std::printf("  standard-surface       %4zu: max |albedo - 1| %.3g (furnace), "
+        "albedo - 1 %.3g, definition oracle %.3g, stored closure %.2g\n",
+        targets.size() - first_standard, furnace, excess, oracle, stored);
+  }
+  if (!lobes.empty() || !standard.empty()) {
+    failed += CheckOrenNayarZero();
+    failed += CheckStandardFormulas();
   }
 
   // Section 7's assertion 6: the tables.

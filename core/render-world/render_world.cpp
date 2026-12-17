@@ -154,9 +154,33 @@ void ValidateMaterial(const Material& material_ir) {
     ValidateGltfPbr(*gltf);
     return;
   }
+  if (const auto* standard = std::get_if<StandardSurface>(&material_ir.surface)) {
+    if (!ValidStandardConstants(*standard)) {
+      throw std::invalid_argument("Standard Surface parameter outside its range");
+    }
+    ValidateTextureInput(standard->base.texture, false);
+    ValidateTextureInput(standard->base_color.texture, true);
+    ValidateTextureInput(standard->diffuse_roughness.texture, false);
+    ValidateTextureInput(standard->metalness.texture, false);
+    ValidateTextureInput(standard->specular.texture, false);
+    ValidateTextureInput(standard->specular_color.texture, true);
+    ValidateTextureInput(standard->specular_roughness.texture, false);
+    ValidateTextureInput(standard->transmission.texture, false);
+    ValidateTextureInput(standard->transmission_color.texture, true);
+    ValidateTextureInput(standard->sheen.texture, false);
+    ValidateTextureInput(standard->sheen_color.texture, true);
+    ValidateTextureInput(standard->sheen_roughness.texture, false);
+    ValidateTextureInput(standard->coat.texture, false);
+    ValidateTextureInput(standard->coat_color.texture, true);
+    ValidateTextureInput(standard->coat_roughness.texture, false);
+    ValidateTextureInput(standard->coat_normal_texture, true);
+    ValidateTextureInput(standard->emission.texture, false);
+    ValidateTextureInput(standard->emission_color.texture, true);
+    return;
+  }
   if (material_ir.Model() != ShadingModel::UsdPreviewSurface) {
     throw std::invalid_argument(
-        "Standard Surface and OpenPBR materials have no parameters yet");
+        "OpenPBR materials have no parameters yet");
   }
   const PreviewSurface& material = Preview(material_ir);
   if (!Finite(material.base_color) ||

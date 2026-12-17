@@ -25,15 +25,16 @@ import bsdf.lobes;
 import bsdf.albedo;
 import common.spectrum;
 
-// The largest list an implemented model builds: glTF PBR's coat, sheen,
-// dielectric reflection, diffuse, transmission and metal
-// (docs/design/GLTF_PBR_EXTENSIONS.md section 6.1).
+// The largest list an implemented model builds: glTF PBR's and Standard
+// Surface's coat, sheen, dielectric reflection, diffuse, transmission and
+// metal (docs/design/GLTF_PBR_EXTENSIONS.md section 6.1, STANDARD_SURFACE.md
+// section 6.1).
 #ifndef LOTUS_MAX_LOBES
 #define LOTUS_MAX_LOBES 6
 #endif
 public static const uint kMaxLobes = LOTUS_MAX_LOBES;
-// A dielectric's refraction, thin wall and delta paths, and attenuation,
-// which the scene passes leave out until a model builds them (lobes.slang).
+// A layer's attenuation, which the scene passes leave out until a model
+// builds it (docs/design/STANDARD_SURFACE.md section 6.6).
 #ifndef LOTUS_COMPOSED_FULL
 #define LOTUS_COMPOSED_FULL 0
 #endif
@@ -201,6 +202,19 @@ public uint ComposedAddWeighted(inout ComposedBuilder builder, Lobe lobe,
   return k;
 }
 
+// Adds a lobe whose final weight the caller has computed, layers and
+// mixes included, and returns its position: no operation follows it. The
+// lobe is chosen in proportion to the largest channel of `weight` times
+// `estimate`.
+public uint ComposedAddEstimated(inout ComposedBuilder builder, Lobe lobe,
+    Spectrum weight, Spectrum estimate) {
+  const uint k = ComposedPush(builder, lobe, SpectrumConstant(0.0), estimate);
+  if (k < kMaxLobes) {
+    builder.closure.weights[k] = weight;
+  }
+  return k;
+}
+
 // Adds a lobe of weight 1 and returns its position. Computes its
 // compensation, albedo and estimate for wo from the tables.
 public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
@@ -210,6 +224,26 @@ public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
   switch (lobe.type) {
   case kLambertLobe:
     return ComposedAddLambert(builder, lobe, wo);
+  case kGgxConductorLobe: {
+    // Compensated by its reflectance at normal incidence. Nothing is
+    // layered over a conductor by its albedo, which no table holds: the
+    // estimate is the lobe's value toward the mirror direction.
+    const float3 n = SpectrumToRgb(lobe.color);
+    const float3 k = SpectrumToRgb(lobe.f90);
+    const float3 f0 = ((n - 1.0) * (n - 1.0) + k * k) /
+        ((n + 1.0) * (n + 1.0) + k * k);
+    if (mu > 0.0 && lobe.compensate) {
+      const float e1 = AlbedoGgx(tables, mu, lobe.alpha);
+      if (e1 > 0.0) {
+        lobe.compensation =
+            SpectrumConstant(1.0) + SpectrumFromRgb(f0) * ((1.0 - e1) / e1);
+      }
+    }
+    const Spectrum estimate = mu > 0.0
+        ? SpectrumFromRgb(f0) * 0.95 + SpectrumConstant(0.05)
+        : SpectrumConstant(0.0);
+    return ComposedPush(builder, lobe, SpectrumConstant(0.0), estimate);
+  }
   case kGgxSchlickLobe: {
     float e1 = 0.0;
     float share = 0.0;
@@ -248,7 +282,9 @@ public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
       estimate = reflected_albedo;
     }
     if (transmits) {
-      estimate = estimate + SpectrumConstant(max(1.0 - reflected, 0.0));
+      estimate = estimate + SpectrumConstant(
+          (lobe.scatter & kScatterNoFresnel) != 0
+              ? 1.0 : max(1.0 - reflected, 0.0));
     }
     estimate = estimate * lobe.color;
   }

@@ -729,6 +729,45 @@ std::string SceneUploadFailure(Lotus::OffscreenRenderer& renderer,
     return "texture edit: the texture was not replaced alone with the table";
   }
 
+  // Exercise all 20 mask bits and distinguish neighbouring bindings and
+  // constants, including fallback-only lookups and both emission factors.
+  Lotus::Material standard;
+  auto& m = standard.surface.emplace<Lotus::StandardSurface>();
+  m.base.value = 0.21F;
+  m.base_color.value = {0.11F, 0.12F, 0.13F};
+  m.diffuse_roughness.value = 0.36F;
+  m.metalness.value = 0.48F;
+  m.specular.value = 0.52F;
+  m.specular_color.value = {0.22F, 0.24F, 0.26F};
+  m.specular_roughness.value = 0.61F;
+  m.specular_ior = 1.7F;
+  m.transmission.value = 0.76F;
+  m.transmission_color.value = {0.32F, 0.33F, 0.34F};
+  m.transmission_extra_roughness = -0.25F;
+  m.thin_walled = true;
+  m.sheen.value = 0.82F;
+  m.sheen_color.value = {0.43F, 0.44F, 0.45F};
+  m.sheen_roughness.value = 0.54F;
+  m.coat.value = 0.29F;
+  m.coat_color.value = {0.55F, 0.56F, 0.57F};
+  m.coat_roughness.value = 0.17F;
+  m.coat_ior = 1.85F;
+  m.coat_affect_color = 0.65F;
+  m.coat_affect_roughness = 0.35F;
+  m.emission.value = 3.0F;
+  m.emission_color.value = {1.5F, 2.5F, 4.5F};
+  const auto slots = Lotus::MutableTextureInputs(standard);
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    if (!slots[i]) return "Standard Surface: missing slot " + std::to_string(i);
+    auto& lookup = slots[i]->emplace();
+    lookup.texture = i % 2 ? "/checker" : "/missing";
+    lookup.scale[0] = static_cast<float>(i + 1);
+    lookup.fallback[1] = static_cast<float>(i) / 20.0F;
+  }
+  world.SetMaterial("/textured", standard);
+  if (auto failure = apply("Standard Surface readback"); !failure.empty())
+    return failure;
+  world.SetMaterial("/textured", textured);
   world.RemoveTexture("/radiance");
   if (auto failure = apply("texture removal"); !failure.empty())
     return failure;
@@ -1641,16 +1680,39 @@ std::string BsdfFailure(PathScenes& scenes) {
 // integrators with a known answer; the transmitting planes also cross a
 // composed closure's transmitted sample and the integrators' unweighted
 // light.
+struct FurnacePlane {
+  const char* name;
+  decltype(Lotus::Material::surface) surface;
+  double expected = 1.0;
+};
+
+std::string FurnaceFailure(PathScenes& scenes, const char* model,
+    const std::vector<FurnacePlane>& planes, double table_error);
+
+std::string StandardFurnaceFailure(PathScenes& scenes) {
+  Lotus::StandardSurface white;
+  white.base_color.value = {1.0F, 1.0F, 1.0F};
+  std::vector<FurnacePlane> planes{{"dielectric", white}};
+  white.specular_roughness.value = 1.0F;
+  planes.push_back({"rough dielectric", white});
+  white.specular_roughness.value = 0.5F;
+  auto coated = white;
+  coated.coat.value = 1.0F;
+  planes.push_back({"coat", coated});
+  auto fabric = white;
+  fabric.sheen.value = 1.0F;
+  planes.push_back({"sheen", fabric});
+  auto metal = white;
+  metal.metalness.value = 1.0F;
+  planes.push_back({"metal", metal, 0.99});
+  white.thin_walled = true;
+  white.transmission.value = 1.0F;
+  planes.push_back({"thin wall", white});
+  return FurnaceFailure(scenes, "Standard Surface", planes, 0.02);
+}
+
 std::string GltfFurnaceFailure(PathScenes& scenes) {
-  constexpr std::uint32_t kSamples = 32;
-  // lotus-bsdf-test's bound on the furnace of a compensated lobe under two
-  // layers.
-  constexpr double kTableError = 8.0e-3;
-  struct Plane {
-    const char* name;
-    Lotus::GltfPbr gltf;
-  };
-  std::vector<Plane> planes;
+  std::vector<FurnacePlane> planes;
   for (const float metallic : {0.0F, 1.0F}) {
     for (const float roughness : {0.2F, 1.0F}) {
       Lotus::GltfPbr gltf;
@@ -1694,6 +1756,12 @@ std::string GltfFurnaceFailure(PathScenes& scenes) {
     gltf.sheen_roughness.value = 0.6F;
     gltf.metallic.value = 0.3F;
   });
+  return FurnaceFailure(scenes, "glTF PBR", planes, 8.0e-3);
+}
+
+std::string FurnaceFailure(PathScenes& scenes, const char* model,
+    const std::vector<FurnacePlane>& planes, double table_error) {
+  constexpr std::uint32_t kSamples = 32;
   Lotus::RenderWorld& world = scenes.World();
   Lotus::Camera ortho = BootstrapCamera();
   ortho.projection = Lotus::IdentityMatrix();
@@ -1718,10 +1786,10 @@ std::string GltfFurnaceFailure(PathScenes& scenes) {
         tilted.world_from_object[9] = -tilted.world_from_object[6];
         tilted.world_from_object[10] = cos_view;
         world.SetMesh("/plane", plane, tilted);
-        for (const Plane& entry : planes) {
+        for (const FurnacePlane& entry : planes) {
           {
             Lotus::Material material;
-            material.surface = entry.gltf;
+            material.surface = entry.surface;
             Paint(world, "/plane", material);
             Lotus::GpuFrameEvidence frame;
             if (auto failure = scenes.Render({}, frame, kSamples); !failure.empty())
@@ -1745,14 +1813,14 @@ std::string GltfFurnaceFailure(PathScenes& scenes) {
               const double mean = sum[c] / pixels;
               const double variance =
                   std::max(0.0, (squares[c] - pixels * mean * mean) / (pixels - 1));
-              const double tolerance = 5.0 * std::sqrt(variance / pixels) + kTableError;
-              worst = std::max(worst, std::abs(mean - 1.0));
-              if (std::abs(mean - 1.0) > tolerance) {
+              const double tolerance = 5.0 * std::sqrt(variance / pixels) + table_error;
+              worst = std::max(worst, std::abs(mean - entry.expected));
+              if (std::abs(mean - entry.expected) > tolerance) {
                 std::ostringstream text;
                 text << (integrator == Lotus::Integrator::Wavefront ? "wavefront" : "reference")
                      << (sampling == Lotus::LightSampling::Mis ? " NEE/MIS" : " BSDF")
                      << " " << entry.name << " cos " << cos_view << ": mean " << mean
-                     << " instead of 1 +- " << tolerance << " in channel " << c;
+                     <<  " instead of " << entry.expected << " +- " << tolerance << " in channel " << c;
                 return text.str();
               }
             }
@@ -1763,8 +1831,8 @@ std::string GltfFurnaceFailure(PathScenes& scenes) {
   }
   std::ostringstream line;
   line << std::fixed << std::setprecision(4) << planes.size() * 12
-       << " white glTF PBR planes under both integrators and light samplings: "
-          "max |mean - 1| " << worst;
+       << " white " << model << " planes under both integrators and light samplings: "
+          "max |mean - expected| " << worst;
   scenes.Summarize(line.str());
   return {};
 }
@@ -5358,6 +5426,75 @@ Lotus::Material Absorber(const std::array<float, 3>& emission) {
   return absorber;
 }
 
+// An orthographic view of a coated emitter, then of a white Lambertian
+// receiver lit by its back side. Both emission inputs use independent
+// lookups, one reading a non-red channel and one carrying HDR colour.
+std::string StandardEmissionChecks(PathScenes& scenes) {
+  auto& world = scenes.World();
+  world.SetCamera(OrthographicCamera());
+  Lotus::Material light;
+  auto& m = light.surface.emplace<Lotus::StandardSurface>();
+  m.base.value = 0;
+  m.specular.value = 0;
+  m.emission.texture = Lotus::TextureInput{"/strength", 2};
+  m.emission.texture->fallback = {0, 0, 1.5F, 1};
+  m.emission_color.texture = Lotus::TextureInput{"/color"};
+  m.emission_color.texture->fallback = {0.25F, 0.5F, 1.25F, 1};
+  m.coat.value = 0.75F;
+  m.coat_color.value = {0.25F, 0.5F, 1.0F};
+  m.coat_ior = 1.5F;
+  const auto radiance = [](double through) {
+    Rgb result{0.375, 0.75, 1.875};
+    for (int c = 0; c < 3; ++c)
+      result[c] *= 0.25 + 0.75 * (1 << c) * 0.25 * through;
+    return result;
+  };
+  Lotus::MeshInstance placed;
+  for (double angle : {0.0, 45.0, 70.0}) {
+    placed.world_from_object = Lotus::Multiply(Translation(0, 0, -3),
+        Lotus::Multiply(RotationX(angle), Scaling(4, 4, 1)));
+    world.SetMesh("/emitter", Square(), placed);
+    Paint(world, "/emitter", light);
+    const double mu = std::cos(angle * 3.14159265358979323846 / 180);
+    if (auto failure = scenes.ExpectMean("coated emitter", 2,
+            radiance(0.96 * (1 - std::pow(1 - mu, 5)))); !failure.empty())
+      return "coated emitter at " + std::to_string(angle) + " degrees: " + failure;
+  }
+
+  // Remove reflection to isolate direct illumination. At index one the
+  // coat still filters emission. The emitter lies above the camera.
+  m.coat_ior = 1.0F;
+  placed.world_from_object = Lotus::Multiply(Translation(0, 0, 4), Scaling(8, 8, 1));
+  world.SetMesh("/emitter", Square(), placed);
+  Paint(world, "/emitter", light);
+  Lotus::Material floor;
+  Lotus::Preview(floor).base_color = {1, 1, 1};
+  Lotus::Preview(floor).ior = 1;
+  world.SetMesh("/receiver", Square(), Lotus::MeshInstance{});
+  Paint(world, "/receiver", floor);
+  // Midpoint quadrature of L(mu) cos^2(theta) / (pi r^2), averaged
+  // over [-1,1]^2 on the receiver and integrated over [-8,8]^2 above.
+  Rgb expected{};
+  constexpr int n = 32;
+  for (int i = 0; i < n; ++i) {
+    for (int j = 0; j < n; ++j) {
+      for (int u = 0; u < n; ++u) {
+        const double x = (16.0 * u - 2.0 * i + 7.0) / n - 7.0;
+        for (int v = 0; v < n; ++v) {
+          const double y = (16.0 * v - 2.0 * j + 7.0) / n - 7.0;
+          const double r2 = 16 + x * x + y * y;
+          const auto value = radiance(1 - std::pow(1 - 4 / std::sqrt(r2), 5));
+          for (int c = 0; c < 3; ++c)
+            expected[c] += value[c] * 16 / (r2 * r2);
+        }
+      }
+    }
+  }
+  for (double& value : expected)
+    value *= 256.0 / (3.14159265358979323846 * n * n * n * n);
+  return scenes.ExpectMean("coated emitter on diffuse plane", 64, expected);
+}
+
 // The analytic transmission checks under the scenes' integrator and light
 // sampling. Orthographic views down -Z give every pixel one view angle.
 // Slabs and walls, tilted about X, stand before a large emitter of radiance
@@ -5369,7 +5506,19 @@ Lotus::Material Absorber(const std::array<float, 3>& emission) {
 // index-matched one its tint at any roughness. A mirroring transform keeps
 // a slab's inside. Under a white sky alone, smooth solids and a
 // thin-walled sphere render 1; rough ones at most 1.
-std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
+std::string TransmissionChecks(PathScenes& scenes, const std::string& mode,
+    bool standard) {
+  const auto glass = [standard](float roughness, bool thin,
+                         const std::array<float, 3>& color = {1, 1, 1}) {
+    if (!standard) return Glass(roughness, thin, color);
+    Lotus::Material material;
+    auto& surface = material.surface.emplace<Lotus::StandardSurface>();
+    surface.specular_roughness.value = roughness;
+    surface.transmission.value = 1.0F;
+    surface.transmission_color.value = color;
+    surface.thin_walled = thin;
+    return material;
+  };
   constexpr double kPi = 3.14159265358979323846;
   auto& world = scenes.World();
   world.SetCamera(OrthographicCamera());
@@ -5413,12 +5562,12 @@ std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
     const double t = transmitted(degrees);
     const std::string angle = std::to_string(static_cast<int>(degrees));
     emitter(degrees, {1, 1, 1});
-    slab(degrees, false, Glass(0, false, tint));
+    slab(degrees, false, glass(0, false, tint));
     if (auto failure = scenes.ExpectMean(name("slab " + angle).c_str(), kSamples,
             {t * tint[0] * tint[0], t * tint[1] * tint[1], t * tint[2] * tint[2]});
         !failure.empty())
       return "slab at " + angle + " degrees: " + failure;
-    wall(degrees, Glass(0, true, tint));
+    wall(degrees, glass(0, true, tint));
     if (auto failure = scenes.ExpectMean(name("wall " + angle).c_str(), kSamples,
             {t * tint[0], t * tint[1], t * tint[2]});
         !failure.empty())
@@ -5429,25 +5578,32 @@ std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
     // would reflect everything totally.
     const double t = transmitted(60);
     emitter(60, {1, 1, 1});
-    slab(60, true, Glass(0, false, tint));
+    slab(60, true, glass(0, false, tint));
     if (auto failure = scenes.ExpectMean(name("mirrored slab").c_str(), kSamples,
             {t * tint[0] * tint[0], t * tint[1] * tint[1], t * tint[2] * tint[2]});
         !failure.empty())
       return "mirrored slab: " + failure;
   }
-  for (const double degrees : {0.0, 60.0}) {
-    const double t = ThinWallTransmittance(0.5, kIor, std::cos(degrees * kPi / 180));
-    const std::string angle = std::to_string(static_cast<int>(degrees));
-    emitter(degrees, {1, 1, 1});
-    wall(degrees, Glass(0.5F, true, tint));
-    if (auto failure = scenes.ExpectMean(name("rough wall " + angle).c_str(), kSamples,
-            {t * tint[0], t * tint[1], t * tint[2]});
-        !failure.empty())
-      return "rough thin wall at " + angle + " degrees: " + failure;
+  // The rough-wall oracle integrates Preview's uncompensated lobe.
+  // Standard Surface's compensated wall is tested in the white furnace.
+  if (!standard) {
+    for (const double degrees : {0.0, 60.0}) {
+      const double t = ThinWallTransmittance(0.5, kIor, std::cos(degrees * kPi / 180));
+      const std::string angle = std::to_string(static_cast<int>(degrees));
+      emitter(degrees, {1, 1, 1});
+      wall(degrees, glass(0.5F, true, tint));
+      if (auto failure = scenes.ExpectMean(name("rough wall " + angle).c_str(), kSamples,
+              {t * tint[0], t * tint[1], t * tint[2]});
+          !failure.empty())
+        return "rough thin wall at " + angle + " degrees: " + failure;
+    }
   }
   {
-    Lotus::Material matched = Glass(0.5F, true, tint);
-    Lotus::Preview(matched).ior = 1;
+    Lotus::Material matched = glass(0.5F, true, tint);
+    if (standard)
+      std::get<Lotus::StandardSurface>(matched.surface).specular_ior = 1;
+    else
+      Lotus::Preview(matched).ior = 1;
     emitter(30, {1, 1, 1});
     wall(30, matched);
     if (auto failure = scenes.ExpectMean(name("index-matched wall").c_str(), kSamples,
@@ -5463,9 +5619,9 @@ std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
     const double reflected = 2 * r / (1 + r);
     emitter(60, {0, 0, 0});
     if (thin_walled)
-      wall(60, Glass(0, true));
+      wall(60, glass(0, true));
     else
-      slab(60, false, Glass(0, false));
+      slab(60, false, glass(0, false));
 
     const char* what = thin_walled ? "wall reflection" : "slab reflection";
     if (auto failure = scenes.ExpectMean(name(what).c_str(), kSamples,
@@ -5498,7 +5654,7 @@ std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
     Lotus::MeshInstance placed;
     placed.world_from_object = furnace.transform;
     world.SetMesh("/glass", furnace.geometry, placed);
-    Paint(world, "/glass", Glass(0, furnace.thin_walled));
+    Paint(world, "/glass", glass(0, furnace.thin_walled));
     if (auto failure = scenes.ExpectMean(name(furnace.name).c_str(), kFurnaceSamples,
             {1, 1, 1}, deep);
         !failure.empty())
@@ -5508,7 +5664,7 @@ std::string TransmissionChecks(PathScenes& scenes, const std::string& mode) {
     // A rough interface loses its microfacets' multiple scattering.
     Lotus::MeshInstance placed;
     world.SetMesh("/glass", Sphere(0.8F, 256, 128), placed);
-    Paint(world, "/glass", Glass(0.5F, false));
+    Paint(world, "/glass", glass(0.5F, false));
     Lotus::GpuFrameEvidence frame;
     if (auto failure = scenes.Render(deep, frame, kFurnaceSamples); !failure.empty())
       return "rough furnace sphere: " + failure;
@@ -5561,11 +5717,13 @@ std::string TransmissionFailure(PathScenes& scenes) {
   for (const Mode& mode : kModes) {
     scenes.SetIntegrator(mode.integrator);
     scenes.SetLightSampling(mode.light_sampling);
-    std::string failure = TransmissionChecks(scenes, mode.name);
-    if (auto cleared = scenes.Clear(); failure.empty())
-      failure = std::move(cleared);
-    if (!failure.empty())
-      return std::string(mode.name) + ": " + failure;
+    for (bool standard : {false, true}) {
+      const std::string label = std::string(mode.name) + (standard ? " Standard Surface" : "");
+      std::string failure = TransmissionChecks(scenes, label, standard);
+      if (auto cleared = scenes.Clear(); failure.empty())
+        failure = std::move(cleared);
+      if (!failure.empty()) return label + ": " + failure;
+    }
   }
 
   // Rough and smooth, solid and thin glass under a dim sky, between an
@@ -6009,6 +6167,31 @@ int main(int argc, char** argv) {
         furnace_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
         return failure;
       });
+      run("renderer.path.standard_surface_furnace", [&](PathScenes& furnace_scenes) {
+        std::string failure = StandardFurnaceFailure(furnace_scenes);
+        furnace_scenes.SetIntegrator(Lotus::Integrator::Reference);
+        furnace_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
+        return failure;
+      });
+      run("renderer.material.standard_surface_emission", [&](PathScenes& emission_scenes) {
+        for (auto integrator : {Lotus::Integrator::Reference, Lotus::Integrator::Wavefront}) {
+          for (auto sampling : {Lotus::LightSampling::Bsdf, Lotus::LightSampling::Mis}) {
+            emission_scenes.SetIntegrator(integrator);
+            emission_scenes.SetLightSampling(sampling);
+            auto failure = StandardEmissionChecks(emission_scenes);
+            if (auto cleared = emission_scenes.Clear(); failure.empty())
+              failure = std::move(cleared);
+            if (!failure.empty()) {
+              emission_scenes.SetIntegrator(Lotus::Integrator::Reference);
+              emission_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
+              return failure;
+            }
+          }
+        }
+        emission_scenes.SetIntegrator(Lotus::Integrator::Reference);
+        emission_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
+        return std::string{};
+      });
       run("renderer.material.fixtures", [&](PathScenes& material_scenes) {
         std::string failure =
             MaterialFixturesFailure(material_scenes, reference_directory, images);
@@ -6038,6 +6221,8 @@ int main(int argc, char** argv) {
       checks.push_back({"renderer.path.analytic_lights", "skip", ray_query.detail});
       checks.push_back({"renderer.path.environment", "skip", ray_query.detail});
       checks.push_back({"renderer.path.gltf_furnace", "skip", ray_query.detail});
+      checks.push_back({"renderer.path.standard_surface_furnace", "skip", ray_query.detail});
+      checks.push_back({"renderer.material.standard_surface_emission", "skip", ray_query.detail});
       checks.push_back({"renderer.material.fixtures", "skip", ray_query.detail});
       checks.push_back({"renderer.material.transmission", "skip", ray_query.detail});
     }
@@ -6058,6 +6243,8 @@ int main(int argc, char** argv) {
     checks.push_back({"renderer.path.analytic_lights", Status(setup_status), setup_error});
     checks.push_back({"renderer.path.environment", Status(setup_status), setup_error});
     checks.push_back({"renderer.path.gltf_furnace", Status(setup_status), setup_error});
+    checks.push_back({"renderer.path.standard_surface_furnace", Status(setup_status), setup_error});
+    checks.push_back({"renderer.material.standard_surface_emission", Status(setup_status), setup_error});
     checks.push_back({"renderer.material.fixtures", Status(setup_status), setup_error});
     checks.push_back({"renderer.material.transmission", Status(setup_status), setup_error});
   }

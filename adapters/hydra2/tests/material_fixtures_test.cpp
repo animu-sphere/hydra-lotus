@@ -216,7 +216,8 @@ std::string Lookups(const Lotus::Material& material) {
   // By slot; a model names its own from 2, so these are labels only.
   static constexpr std::array<const char*, Lotus::kMaterialTextureInputs> names{
       "opacity", "normal", "slot 2", "slot 3", "slot 4", "slot 5", "slot 6",
-      "slot 7", "slot 8", "slot 9", "slot 10", "slot 11", "slot 12", "slot 13"};
+      "slot 7", "slot 8", "slot 9", "slot 10", "slot 11", "slot 12", "slot 13",
+      "slot 14", "slot 15", "slot 16", "slot 17", "slot 18", "slot 19"};
   const auto inputs = Lotus::TextureInputs(material);
   for (std::size_t i = 0; i < inputs.size(); ++i)
     if (*inputs[i])

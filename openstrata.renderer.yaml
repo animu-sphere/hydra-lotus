@@ -47,6 +47,8 @@ validation:
     - renderer.material.fixtures
     - renderer.material.transmission
     - renderer.path.gltf_furnace
+    - renderer.path.standard_surface_furnace
+    - renderer.material.standard_surface_emission
     - renderer.validation.messages
     - renderer.render_product.color
     - renderer.render_product.depth

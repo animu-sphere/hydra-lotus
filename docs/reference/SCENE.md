@@ -359,7 +359,7 @@ empty plan records no GPU work.
   without one), and the address and index of the colour set its base colour
   reads (zero and `kNoColors` without one). It grows when
   needed and is rewritten only when the instances change.
-- One device-local material table holds a 144-byte record per material
+- One device-local material table holds a 192-byte record per material
   ([material IR v2 §5](../design/MATERIAL_IR_V2.md#5-gpu-layout)): a
   16-byte header (the `ShadingModel` in the low byte of its first word and
   the model's flags above it, the first binding's index, and a 64-bit mask
@@ -372,7 +372,10 @@ empty plan records no GPU work.
   base colour and roughness; emissive and metallic; the emissive strength,
   the dielectric's reflectance at normal incidence (computed from `ior` in
   double precision), specular and transmission; specular colour and
-  clearcoat; sheen colour and roughness; clearcoat roughness and `ior`. The
+  clearcoat; sheen colour and roughness; clearcoat roughness and `ior`. Standard Surface stores six colour and
+  weight pairs (base, specular, transmission, sheen, coat and emission),
+  ten other scalar inputs and the specular and coat reflectances at normal
+  incidence, computed in double precision. Its thin-wall flag is 1. The
   stride is the largest model's block. A binding
   table of 96-byte lookups follows the records in the same buffer, one per
   set mask bit, each material's in slot order: slot *k*'s lookup is binding
@@ -382,7 +385,9 @@ empty plan records no GPU work.
   and specular colour 2 to 6, and glTF PBR base colour, metallic, roughness
   and emissive 2 to 5, then specular, specular colour, transmission,
   clearcoat, its roughness and normal, and sheen colour and roughness 6 to
-  13 (`TextureInputs` order). A lookup holds its
+  13 (`TextureInputs` order). [Standard Surface](../design/STANDARD_SURFACE.md#4-ir-parameters)
+  uses slots 2 through 19, ending with the coat normal and the two emission
+  inputs. A lookup holds its
   texture slot, its sampler (`wrap_s * 4 + wrap_t`), its channel, its mode
   (a lookup, or one whose key names no texture, which returns the
   fallback), scale, bias, fallback and the two rows of its coordinate
@@ -1332,10 +1337,23 @@ coat's normal maps to stay apart.
   albedo tables' bound of 8·10⁻³. It crosses the table buffer, the scene
   pass and the integrators with a known answer, and the transmitting
   planes cross a composed closure's transmitted sample.
+- **Standard Surface furnace.** `renderer.path.standard_surface_furnace`
+  uses the same cameras and sampling modes on six white planes. The two
+  dielectrics (roughness 0.2 and 1), coat, sheen and thin wall expect 1,
+  and the conductor expects 0.99. The bound is five standard errors plus
+  0.02 for the closure and table approximation.
+- **Coated emission.** `renderer.material.standard_surface_emission`
+  checks the radiance of a tilted plane at 0, 45 and 70 degrees with
+  independent fallback lookups for strength and colour. A diffuse plane
+  lit by the back side of an index-matched coated emitter must also agree
+  with a double-precision integral over both planes. Both integrators run
+  the two checks with BSDF sampling and NEE/MIS.
 - **Analytic transmission.** `renderer.material.transmission` checks the
   dielectric lobe against independent double-precision oracles through
   both integrators, BSDF sampling and NEE/MIS, and the reference
   integrator with initial reservoirs, at 64 spp under orthographic views.
+  Preview and Standard Surface share the smooth-interface checks and
+  furnace tests. The rough thin-wall quadrature applies to Preview alone.
   Smooth solid slabs and smooth thin walls at 0, 45 and 70 degrees before a
   parallel emitter of radiance 1 behind them, under a black sky, must
   transmit `(1 − R) / (1 + R)` times their tint per crossing; a mirrored
@@ -2352,6 +2370,11 @@ interface-only, are diagnosed the same way. `opacityMode`,
 read.
 
 #### MaterialX Standard Surface
+
+The renderer accepts the [Standard Surface IR](../design/STANDARD_SURFACE.md#4-ir-parameters)
+directly. The Hydra translator still emits the Preview subset described
+below. The headless furnace, emission and transmission checks exercise
+the new model directly.
 
 An `ND_standard_surface_surfaceshader` surface starts from Standard
 Surface's defaults where the IR's differ, base colour 0.8 and roughness 0.2,

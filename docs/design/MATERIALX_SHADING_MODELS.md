@@ -339,7 +339,9 @@ Settled in a design review when implementation starts. §10.1, §10.3 and
    handled. *Settled:*
    [the Hydra network is the one path](MATERIALX_TRANSLATION.md#3-input-paths-contract-104).
 5. **Feature boundary:** how much of Standard Surface's and OpenPBR's
-   subsurface, thin film and volume enters this delivery.
+   subsurface, thin film and volume enters this delivery. *Settled* for
+   Standard Surface:
+   [none of them, each diagnosed](STANDARD_SURFACE.md#52-every-other-input).
 6. **GPU strategy:** switch dispatch or shader specialization, with the cost
    of model branching evaluated. *Settled:*
    [switch dispatch first](MATERIAL_IR_V2.md#6-shader-structure-contract-106),

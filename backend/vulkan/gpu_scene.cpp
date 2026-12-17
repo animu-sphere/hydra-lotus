@@ -158,6 +158,17 @@ double EmissionEstimate(const SceneMaterial& entry) {
     texture = &gltf->emissive.texture;
     slot = kGltfEmissiveSlot;
     factor = gltf->emissive_strength;
+  } else if (const auto* m = std::get_if<StandardSurface>(&entry.material.surface)) {
+    constant = &m->emission_color.value;
+    texture = &m->emission_color.texture;
+    slot = kStandardEmissionColorSlot;
+    factor = m->emission.value;
+    if (const auto& input = m->emission.texture) {
+      const auto c = input->channel;
+      factor = entry.textures[kStandardEmissionSlot] == nullptr
+                   ? std::max(0.0F, input->fallback[c])
+                   : std::max(0.0F, input->scale[c]) + std::max(0.0F, input->bias[c]);
+    }
   } else {
     return 0.0;
   }
@@ -880,8 +891,6 @@ bool ValidGltfPbr(const GltfPbr& material) {
          ValidTextureInput(material.sheen_roughness.texture, false);
 }
 
-// Standard Surface and OpenPBR have no parameters until their tasks, so the
-// scene passes cannot shade them yet.
 bool ValidMaterial(const SceneMaterial& entry) {
   if (!ValidGeometry(entry.material.geometry)) {
     return false;
@@ -892,6 +901,27 @@ bool ValidMaterial(const SceneMaterial& entry) {
   }
   if (const auto* gltf = std::get_if<GltfPbr>(&entry.material.surface)) {
     return ValidGltfPbr(*gltf);
+  }
+  if (const auto* m = std::get_if<StandardSurface>(&entry.material.surface)) {
+    return ValidStandardConstants(*m) &&
+           ValidTextureInput(m->base.texture, false) &&
+           ValidTextureInput(m->base_color.texture, true) &&
+           ValidTextureInput(m->diffuse_roughness.texture, false) &&
+           ValidTextureInput(m->metalness.texture, false) &&
+           ValidTextureInput(m->specular.texture, false) &&
+           ValidTextureInput(m->specular_color.texture, true) &&
+           ValidTextureInput(m->specular_roughness.texture, false) &&
+           ValidTextureInput(m->transmission.texture, false) &&
+           ValidTextureInput(m->transmission_color.texture, true) &&
+           ValidTextureInput(m->sheen.texture, false) &&
+           ValidTextureInput(m->sheen_color.texture, true) &&
+           ValidTextureInput(m->sheen_roughness.texture, false) &&
+           ValidTextureInput(m->coat.texture, false) &&
+           ValidTextureInput(m->coat_color.texture, true) &&
+           ValidTextureInput(m->coat_roughness.texture, false) &&
+           ValidTextureInput(m->coat_normal_texture, true) &&
+           ValidTextureInput(m->emission.texture, false) &&
+           ValidTextureInput(m->emission_color.texture, true);
   }
   return false;
 }
@@ -2069,6 +2099,36 @@ bool GpuScene::Apply(const SceneUpdate& update, std::string& detail) {
         record.parameters[4][3] = gltf->sheen_roughness.value;
         record.parameters[5][0] = gltf->clearcoat_roughness.value;
         record.parameters[5][1] = gltf->ior;
+      } else if (const auto* m = std::get_if<StandardSurface>(&material.surface)) {
+        if (m->thin_walled) record.model_flags |= kStandardThinWalled << kMaterialFlagShift;
+        std::copy(m->base_color.value.begin(), m->base_color.value.end(), record.parameters[0]);
+        record.parameters[0][3] = m->base.value;
+        std::copy(m->specular_color.value.begin(), m->specular_color.value.end(), record.parameters[1]);
+        record.parameters[1][3] = m->specular.value;
+        std::copy(m->transmission_color.value.begin(), m->transmission_color.value.end(), record.parameters[2]);
+        record.parameters[2][3] = m->transmission.value;
+        std::copy(m->sheen_color.value.begin(), m->sheen_color.value.end(), record.parameters[3]);
+        record.parameters[3][3] = m->sheen.value;
+        std::copy(m->coat_color.value.begin(), m->coat_color.value.end(), record.parameters[4]);
+        record.parameters[4][3] = m->coat.value;
+        std::copy(m->emission_color.value.begin(), m->emission_color.value.end(), record.parameters[5]);
+        record.parameters[5][3] = m->emission.value;
+        record.parameters[6][0] = m->diffuse_roughness.value;
+        record.parameters[6][1] = m->metalness.value;
+        record.parameters[6][2] = m->specular_roughness.value;
+        record.parameters[6][3] = m->specular_ior;
+        record.parameters[7][0] = m->sheen_roughness.value;
+        record.parameters[7][1] = m->coat_roughness.value;
+        record.parameters[7][2] = m->coat_ior;
+        record.parameters[7][3] = m->transmission_extra_roughness;
+        record.parameters[8][0] = m->coat_affect_color;
+        record.parameters[8][1] = m->coat_affect_roughness;
+        const auto reflectance = [](double ior) {
+          const double root = (ior - 1.0) / (ior + 1.0);
+          return static_cast<float>(root * root);
+        };
+        record.parameters[8][2] = reflectance(m->specular_ior);
+        record.parameters[8][3] = reflectance(m->coat_ior);
       } else {
         const PreviewSurface& preview = Preview(material);
         record.model_flags |=
@@ -2668,7 +2728,6 @@ bool GpuScene::ReadBack(GpuSceneContents& contents, std::string& detail) {
         kMaterialBytes);
     GpuMaterialContents& entry = contents.materials.emplace_back();
     Material& material = entry.material;
-    // Only UsdPreviewSurface and glTF PBR reach the table (ValidMaterial).
     MaterialGeometry& geometry = material.geometry;
     const bool is_gltf =
         (record.model_flags & ((1U << kMaterialFlagShift) - 1U)) ==
@@ -2698,6 +2757,32 @@ bool GpuScene::ReadBack(GpuSceneContents& contents, std::string& detail) {
       gltf.sheen_roughness.value = record.parameters[4][3];
       gltf.clearcoat_roughness.value = record.parameters[5][0];
       gltf.ior = record.parameters[5][1];
+    } else if ((record.model_flags & ((1U << kMaterialFlagShift) - 1U)) ==
+               static_cast<std::uint32_t>(ShadingModel::StandardSurface)) {
+      auto& m = material.surface.emplace<StandardSurface>();
+      m.thin_walled = ((record.model_flags >> kMaterialFlagShift) & kStandardThinWalled) != 0;
+      std::copy_n(record.parameters[0], 3, m.base_color.value.begin());
+      m.base.value = record.parameters[0][3];
+      std::copy_n(record.parameters[1], 3, m.specular_color.value.begin());
+      m.specular.value = record.parameters[1][3];
+      std::copy_n(record.parameters[2], 3, m.transmission_color.value.begin());
+      m.transmission.value = record.parameters[2][3];
+      std::copy_n(record.parameters[3], 3, m.sheen_color.value.begin());
+      m.sheen.value = record.parameters[3][3];
+      std::copy_n(record.parameters[4], 3, m.coat_color.value.begin());
+      m.coat.value = record.parameters[4][3];
+      std::copy_n(record.parameters[5], 3, m.emission_color.value.begin());
+      m.emission.value = record.parameters[5][3];
+      m.diffuse_roughness.value = record.parameters[6][0];
+      m.metalness.value = record.parameters[6][1];
+      m.specular_roughness.value = record.parameters[6][2];
+      m.specular_ior = record.parameters[6][3];
+      m.sheen_roughness.value = record.parameters[7][0];
+      m.coat_roughness.value = record.parameters[7][1];
+      m.coat_ior = record.parameters[7][2];
+      m.transmission_extra_roughness = record.parameters[7][3];
+      m.coat_affect_color = record.parameters[8][0];
+      m.coat_affect_roughness = record.parameters[8][1];
     } else {
       PreviewSurface& preview = Preview(material);
       const std::uint32_t flags = record.model_flags >> kMaterialFlagShift;

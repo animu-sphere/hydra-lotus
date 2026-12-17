@@ -92,11 +92,15 @@ enum Op : int {
   kOpSheen = 9,
   kOpTransmit = 10,
   kOpLayerScalar = 11,
+  kOpOrenNayar = 12,
+  kOpConductor = 13,
 };
 
 constexpr int kScatterReflect = 1;
 constexpr int kScatterTransmit = 2;
 constexpr int kScatterBoth = 3;
+// `T` without the Fresnel term (lobes.slang's kScatterRefract).
+constexpr int kScatterRefract = 6;
 
 using Rgb = std::array<float, 3>;
 using Normal = std::array<float, 3>;
@@ -124,6 +128,19 @@ struct Program {
   }
   Program& Sheen(Rgb color, float roughness, Normal n = kShadingNormal) {
     Push(kOpSheen, {color[0], color[1], color[2], roughness, n[0], n[1], n[2]});
+    return *this;
+  }
+  Program& OrenNayar(Rgb color, float roughness, Normal n = kShadingNormal) {
+    Push(kOpOrenNayar,
+        {color[0], color[1], color[2], roughness, n[0], n[1], n[2]});
+    return *this;
+  }
+  // A GGX lobe with a conductor's Fresnel term of index n + i k.
+  Program& Conductor(Rgb index, Rgb extinction, float alpha, bool compensate,
+      Normal n = kShadingNormal) {
+    Push(kOpConductor, {index[0], index[1], index[2], extinction[0],
+        extinction[1], extinction[2], alpha, n[0], n[1], n[2],
+        compensate ? 1.0f : 0.0f});
     return *this;
   }
   Program& LayerScalar() {
