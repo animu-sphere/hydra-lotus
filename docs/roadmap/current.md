@@ -74,7 +74,12 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    now uses per-pass modules. The textured fixture has generated USD, a C++ mirror
    and a colour-swap control. Register it with the Hydra reader, three
    migrated fixtures and new references. The acceptance report is pending.
-9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base.
+9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base. The CPU
+   probe exercises the [fuzz lobe](../design/OPENPBR.md) alone and over a
+   dielectric and diffuse base. Define the model's remaining inputs and
+   coat and base composition, then connect the IR, Hydra reader, both
+   integrators and fixtures. The probe alone does not establish support
+   for rendering OpenPBR materials.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
    table.
 

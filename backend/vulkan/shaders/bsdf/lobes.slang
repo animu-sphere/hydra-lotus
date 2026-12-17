@@ -4,7 +4,7 @@
 // STANDARD_SURFACE.md section 6.2): Lambert and Oren-Nayar, GGX with
 // Schlick's Fresnel, reflected or mirrored through the tangent plane, GGX
 // with a conductor's, a GGX dielectric interface that reflects, transmits
-// or both, with or without its Fresnel term, and the Conty-Kulla sheen.
+// or both, with or without its Fresnel term, Conty-Kulla sheen and LTC fuzz.
 // Each lobe has
 // its own unit normal in the shading frame and evaluates in the frame about
 // it (section 5.3); the functions here take directions already in that
@@ -25,6 +25,7 @@ public static const uint kGgxSchlickLobe = 1;
 public static const uint kGgxDielectricLobe = 2;
 public static const uint kSheenLobe = 3;
 public static const uint kGgxConductorLobe = 4;
+public static const uint kFuzzLobe = 5;
 
 // The sheen's roughness floor, as MaterialX's sheen_bsdf clamps it.
 public static const float kMinSheenRoughness = 0.005;
@@ -138,6 +139,47 @@ public Lobe MakeSheenLobe(Spectrum color, float roughness, float3 normal) {
   lobe.color = color;
   lobe.alpha = max(roughness, kMinSheenRoughness);
   return lobe;
+}
+
+// OpenPBR fuzz, a linearly transformed cosine (Zeltner et al.).
+// Fit coefficients from MaterialX 1.39.5, mx_microfacet_sheen.glsl.
+// The lobe uses the view projection directly in the local tangent plane.
+public Lobe MakeFuzzLobe(Spectrum color, float roughness, float3 normal) {
+  Lobe lobe = MakeLobe(kFuzzLobe, normal);
+  lobe.color = color;
+  lobe.alpha = clamp(roughness, 0.01, 1.0);
+  return lobe;
+}
+
+public float FuzzAlbedo(float mu, float r) {
+  const float width = r * (0.0206607 + 1.58491 * r) /
+      (0.0379424 + r * (1.32227 + r));
+  const float center = r * (-0.193854 + r * (-1.14885 + r *
+      (1.7932 - 0.95943 * r * r))) / (0.046391 + r);
+  const float offset = r * (0.000654023 + r * (-0.0207818 + 0.119681 * r)) /
+      (1.26264 + r * (r - 1.92021));
+  const float z = (saturate(mu) - center) / width;
+  return saturate(offset + exp(-0.5 * z * z) / (width * sqrt(2.0 * kPi)));
+}
+
+// Inverse LTC transform of (v, z) is (a * v + b * z, z). At normal
+// incidence the offset vanishes and no choice of tangent is needed.
+float3 FuzzTransform(float3 wo, float r) {
+  const float mu = saturate(wo.z);
+  const float a = r * (2.58126 * mu + 0.813703 * r) /
+      (1.0 + mu * (0.310327 * mu + 2.60994 * r));
+  const float b = sqrt(1.0 - mu) * (r - 1.0) * r * r * r /
+      (0.0000254053 + mu * (1.71228 - 1.71506 * r) + 1.34174 * r * r);
+  const float2 shift = wo.xy * (b * rsqrt(max(dot(wo.xy, wo.xy), 1e-20)));
+  return float3(shift, a);
+}
+
+float FuzzPdf(float3 wo, float3 wi, float r) {
+  if (!(wi.z > 0.0)) return 0.0;
+  const float3 t = FuzzTransform(wo, r);
+  const float3 v = float3(t.z * wi.xy + wi.z * t.xy, wi.z);
+  const float scale = t.z / dot(v, v);
+  return (wi.z / kPi) * scale * scale;
 }
 
 // MaterialX's dielectric_bsdf. `compensate` applies to its reflection only
@@ -385,6 +427,8 @@ public Spectrum LobeValue(Lobe lobe, float3 wo, float3 wi) {
     return SchlickFresnel(lobe.color, lobe.f90, dot(wo, h)) *
         lobe.compensation * GgxReflection(wo, wr, h, lobe.alpha);
   }
+  case kFuzzLobe:
+    return lobe.color * (FuzzAlbedo(wo.z, lobe.alpha) * FuzzPdf(wo, wi, lobe.alpha));
   case kSheenLobe:
     return SheenValue(lobe, wo, wi);
   default:
@@ -441,6 +485,8 @@ public float LobePdf(Lobe lobe, float3 wo, float3 wi) {
     return wr.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wr), lobe.alpha)
                       : 0.0;
   }
+  case kFuzzLobe:
+    return FuzzPdf(wo, wi, lobe.alpha);
   case kSheenLobe:
     return wi.z > 0.0 ? 1.0 / (2.0 * kPi) : 0.0;
   default:
@@ -554,6 +600,12 @@ public bool LobeSample(Lobe lobe, float3 wo, float3 u,
       sample.wi.z = -sample.wi.z;
     }
     return true;
+  }
+  case kFuzzLobe: {
+    const float3 v = SampleCosineHemisphere(u.xy);
+    const float3 t = FuzzTransform(wo, lobe.alpha);
+    sample.wi = normalize(float3(v.xy - v.z * t.xy, t.z * v.z));
+    return sample.wi.z > 0.0;
   }
   case kSheenLobe: {
     // Uniform over the hemisphere: the lobe peaks toward grazing

@@ -948,6 +948,14 @@ Piece Sheen(Rgb color, float roughness, Normal n = lotus::kShadingNormal) {
   return p;
 }
 
+Piece Fuzz(Rgb color, float roughness) {
+  Piece p;
+  p.program.Fuzz(color, roughness);
+  p.lobes.push_back({lotus::kOpFuzz, 1.0, 1.0, lotus::kScatterReflect, false,
+      false, ToVec(lotus::kShadingNormal)});
+  return p;
+}
+
 Piece Join(const Piece& a, const Piece& b) {
   Piece p = a;
   p.program.code.insert(p.program.code.end(), b.program.code.begin(),
@@ -1074,6 +1082,39 @@ std::array<double, 3> AlbedoOf(const std::vector<float>& code,
   return {result[0], result[1], result[2]};
 }
 
+// Reference values from the Zeltner fit evaluated in double precision.
+// A coloured, half-weight layer must dim every substrate channel equally.
+int CheckFuzz() {
+  struct Case {
+    float roughness, mu;
+    double albedo;
+  };
+  for (const Case c : {Case{0.0f, 0.001f, 0.000061954475},
+           Case{0.6f, 0.6f, 0.170756962}, Case{1.0f, 1.0f, 0.344619027}}) {
+    const auto wo = WoOf(c.mu);
+    Piece top = Fuzz(kTint, c.roughness);
+    top.program.Scale({0.5f, 0.5f, 0.5f});
+    const auto code = top.program.Code();
+    const auto e = AlbedoOf(code, wo);
+    const Sample s = DrawCode(code, wo, {0.25f, 0.45f, 0.7f});
+    const auto coated = LayerOf(top, Lambert(kWhite)).program.Code();
+    const auto whole = EvaluateCode(coated, wo, {0, 0, 1});
+    const auto reflected = EvaluateCode(code, wo, {0, 0, 1});
+    for (int k = 0; k < 3; ++k) {
+      const double under = whole.value[k] - reflected.value[k];
+      if (!(s.success && s.pdf > 0 && std::isfinite(s.pdf) && s.wi.z > 0 &&
+              std::abs(e[k] - 0.5 * c.albedo) < 1e-6 &&
+              std::abs(s.weight[k] - 0.5 * c.albedo * kTint[k]) < 1e-6 &&
+              std::abs(under - (1.0 - 0.5 * c.albedo) / kPi) < 1e-6)) {
+        std::fprintf(stderr, "fuzz: roughness %g mu %g channel %d, albedo %g "
+            "weight %g substrate %g\n", c.roughness, c.mu, k, e[k], s.weight[k], under);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 // Refraction of wo about n with relative index eta; false under total
 // internal reflection.
 bool Refract(Vec3 wo, Vec3 n, double eta, Vec3& out) {
@@ -1100,6 +1141,7 @@ Target MakeComposedTarget(const Composed& c) {
   for (const LobeInfo& lobe : c.piece.lobes) {
     const Vec3 n = lobe.n;
     if (lobe.type == lotus::kOpLambert || lobe.type == lotus::kOpSheen ||
+        lobe.type == lotus::kOpFuzz ||
         Dot(t.wo, n) <= 0.0) {
       continue;
     }
@@ -1274,6 +1316,16 @@ std::vector<Composed> ComposedGrid() {
             kTiltedCoatLoss);
       }
     }
+  }
+
+  // OpenPBR outer layer. The fitted LTC depends on the outgoing angle.
+  for (float r : {0.3f, 0.6f, 1.0f}) {
+    std::snprintf(text, sizeof(text), "roughness %.2f", r);
+    add("fuzz", text, Fuzz(kTint, r), Energy::kBound, kBoundTolerance, false);
+    const Piece coat = Dielectric(1.5f, kWhite, 0.3f, lotus::kScatterReflect,
+        false, true);
+    layered("fuzz-layer", text, Fuzz(kWhite, r), LayerOf(coat, Lambert(kWhite)),
+        Energy::kFurnace, kLayerFurnace);
   }
 
   // The sheen alone, and over a white base. Its roughness is the lobe's
@@ -3421,6 +3473,7 @@ int main(int argc, char** argv) {
         "albedo - 1 %.3g, definition oracle %.3g, stored closure %.2g\n",
         targets.size() - first_standard, furnace, excess, oracle, stored);
   }
+  if (!composed.empty()) failed += CheckFuzz();
   if (!lobes.empty() || !standard.empty()) {
     failed += CheckOrenNayarZero();
     failed += CheckStandardFormulas();
