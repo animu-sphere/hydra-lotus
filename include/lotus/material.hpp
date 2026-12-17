@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -92,8 +94,6 @@ enum class ShadingModel : std::uint32_t {
   // MaterialX's glTF PBR surface (docs/design/GLTF_PBR.md and
   // GLTF_PBR_EXTENSIONS.md).
   GltfPbr,
-  // Tags reserved for LOTUS-MATERIALX-07 and -08. A material with one of
-  // them has no parameters yet, and the GPU scene rejects it.
   StandardSurface,
   OpenPbr,
 };
@@ -217,10 +217,67 @@ struct GltfPbr {
 
   bool operator==(const GltfPbr&) const = default;
 };
-// Reserved: their parameters arrive with LOTUS-MATERIALX-07 and -08.
+
+// MaterialX Standard Surface 1.0.1 (docs/design/STANDARD_SURFACE.md).
 struct StandardSurface {
+  MaterialInput<float> base{1.0F};
+  MaterialInput<std::array<float, 3>> base_color{{0.8F, 0.8F, 0.8F}};
+  MaterialInput<float> diffuse_roughness{0.0F};
+  MaterialInput<float> metalness{0.0F};
+  MaterialInput<float> specular{1.0F};
+  MaterialInput<std::array<float, 3>> specular_color{{1.0F, 1.0F, 1.0F}};
+  MaterialInput<float> specular_roughness{0.2F};
+  float specular_ior = 1.5F;
+  MaterialInput<float> transmission{0.0F};
+  MaterialInput<std::array<float, 3>> transmission_color{{1.0F, 1.0F, 1.0F}};
+  float transmission_extra_roughness = 0.0F;
+  bool thin_walled = false;
+  MaterialInput<float> sheen{0.0F};
+  MaterialInput<std::array<float, 3>> sheen_color{{1.0F, 1.0F, 1.0F}};
+  MaterialInput<float> sheen_roughness{0.3F};
+  MaterialInput<float> coat{0.0F};
+  MaterialInput<std::array<float, 3>> coat_color{{1.0F, 1.0F, 1.0F}};
+  MaterialInput<float> coat_roughness{0.1F};
+  float coat_ior = 1.5F;
+  std::optional<TextureInput> coat_normal_texture;
+  float coat_affect_color = 0.0F;
+  float coat_affect_roughness = 0.0F;
+  MaterialInput<float> emission{0.0F};
+  MaterialInput<std::array<float, 3>> emission_color{{1.0F, 1.0F, 1.0F}};
+
   bool operator==(const StandardSurface&) const = default;
 };
+
+[[nodiscard]] inline bool ValidStandardConstants(const StandardSurface& m) {
+  const auto unit = [](float x) { return x >= 0.0F && x <= 1.0F; };
+  const auto nonnegative = [](float x) { return std::isfinite(x) && x >= 0.0F; };
+  const auto color = [&](const auto& input) {
+    return std::all_of(input.value.begin(), input.value.end(), unit);
+  };
+  return unit(m.base.value) &&
+         color(m.base_color) &&
+         unit(m.diffuse_roughness.value) &&
+         unit(m.metalness.value) &&
+         unit(m.specular.value) &&
+         color(m.specular_color) &&
+         unit(m.specular_roughness.value) &&
+         unit(m.transmission.value) &&
+         color(m.transmission_color) &&
+         unit(m.sheen.value) &&
+         color(m.sheen_color) &&
+         unit(m.sheen_roughness.value) &&
+         unit(m.coat.value) &&
+         color(m.coat_color) &&
+         unit(m.coat_roughness.value) &&
+         unit(m.coat_affect_color) && unit(m.coat_affect_roughness) &&
+         std::isfinite(m.specular_ior) && m.specular_ior >= 1.0F &&
+         std::isfinite(m.coat_ior) && m.coat_ior >= 1.0F &&
+         std::abs(m.transmission_extra_roughness) <= 1.0F &&
+         nonnegative(m.emission.value) &&
+         std::all_of(m.emission_color.value.begin(), m.emission_color.value.end(), nonnegative);
+}
+
+// Reserved for LOTUS-MATERIALX-08.
 struct OpenPbr {
   bool operator==(const OpenPbr&) const = default;
 };
@@ -262,7 +319,7 @@ struct Material {
 // table's binding mask. Slots 0 and 1 are the geometry's in every model, so
 // the any-hit coverage test never asks for the model; the model's own
 // inputs follow. A slot the model does not have reads no lookup.
-inline constexpr std::size_t kMaterialTextureInputs = 14;
+inline constexpr std::size_t kMaterialTextureInputs = 20;
 inline constexpr std::size_t kOpacitySlot = 0;
 inline constexpr std::size_t kNormalSlot = 1;
 // UsdPreviewSurface's slots.
@@ -284,6 +341,47 @@ inline constexpr std::size_t kGltfClearcoatRoughnessSlot = 10;
 inline constexpr std::size_t kGltfClearcoatNormalSlot = 11;
 inline constexpr std::size_t kGltfSheenColorSlot = 12;
 inline constexpr std::size_t kGltfSheenRoughnessSlot = 13;
+// Standard Surface.
+inline constexpr std::size_t kStandardBaseSlot = 2;
+inline constexpr std::size_t kStandardBaseColorSlot = 3;
+inline constexpr std::size_t kStandardDiffuseRoughnessSlot = 4;
+inline constexpr std::size_t kStandardMetalnessSlot = 5;
+inline constexpr std::size_t kStandardSpecularSlot = 6;
+inline constexpr std::size_t kStandardSpecularColorSlot = 7;
+inline constexpr std::size_t kStandardSpecularRoughnessSlot = 8;
+inline constexpr std::size_t kStandardTransmissionSlot = 9;
+inline constexpr std::size_t kStandardTransmissionColorSlot = 10;
+inline constexpr std::size_t kStandardSheenSlot = 11;
+inline constexpr std::size_t kStandardSheenColorSlot = 12;
+inline constexpr std::size_t kStandardSheenRoughnessSlot = 13;
+inline constexpr std::size_t kStandardCoatSlot = 14;
+inline constexpr std::size_t kStandardCoatColorSlot = 15;
+inline constexpr std::size_t kStandardCoatRoughnessSlot = 16;
+inline constexpr std::size_t kStandardCoatNormalSlot = 17;
+inline constexpr std::size_t kStandardEmissionSlot = 18;
+inline constexpr std::size_t kStandardEmissionColorSlot = 19;
+
+template <class Surface, class Slots>
+inline void BindStandardTextures(Surface& surface, Slots& inputs) {
+  inputs[kStandardBaseSlot] = &surface.base.texture;
+  inputs[kStandardBaseColorSlot] = &surface.base_color.texture;
+  inputs[kStandardDiffuseRoughnessSlot] = &surface.diffuse_roughness.texture;
+  inputs[kStandardMetalnessSlot] = &surface.metalness.texture;
+  inputs[kStandardSpecularSlot] = &surface.specular.texture;
+  inputs[kStandardSpecularColorSlot] = &surface.specular_color.texture;
+  inputs[kStandardSpecularRoughnessSlot] = &surface.specular_roughness.texture;
+  inputs[kStandardTransmissionSlot] = &surface.transmission.texture;
+  inputs[kStandardTransmissionColorSlot] = &surface.transmission_color.texture;
+  inputs[kStandardSheenSlot] = &surface.sheen.texture;
+  inputs[kStandardSheenColorSlot] = &surface.sheen_color.texture;
+  inputs[kStandardSheenRoughnessSlot] = &surface.sheen_roughness.texture;
+  inputs[kStandardCoatSlot] = &surface.coat.texture;
+  inputs[kStandardCoatColorSlot] = &surface.coat_color.texture;
+  inputs[kStandardCoatRoughnessSlot] = &surface.coat_roughness.texture;
+  inputs[kStandardCoatNormalSlot] = &surface.coat_normal_texture;
+  inputs[kStandardEmissionSlot] = &surface.emission.texture;
+  inputs[kStandardEmissionColorSlot] = &surface.emission_color.texture;
+}
 
 // A material's texture inputs in slot order. A slot the model does not have
 // is an empty input.
@@ -315,6 +413,9 @@ TextureInputs(const Material& material) {
     inputs[kGltfClearcoatNormalSlot] = &gltf->clearcoat_normal_texture;
     inputs[kGltfSheenColorSlot] = &gltf->sheen_color.texture;
     inputs[kGltfSheenRoughnessSlot] = &gltf->sheen_roughness.texture;
+  } else if (const auto* standard =
+                 std::get_if<StandardSurface>(&material.surface)) {
+    BindStandardTextures(*standard, inputs);
   }
   return inputs;
 }
@@ -345,6 +446,9 @@ MutableTextureInputs(Material& material) {
     inputs[kGltfClearcoatNormalSlot] = &gltf->clearcoat_normal_texture;
     inputs[kGltfSheenColorSlot] = &gltf->sheen_color.texture;
     inputs[kGltfSheenRoughnessSlot] = &gltf->sheen_roughness.texture;
+  } else if (auto* standard =
+                 std::get_if<StandardSurface>(&material.surface)) {
+    BindStandardTextures(*standard, inputs);
   }
   return inputs;
 }

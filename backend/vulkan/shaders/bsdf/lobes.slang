@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // The primitive lobes composed closures are built from (docs/design/
-// LAYERED_BSDF.md section 5.1, GLTF_PBR_EXTENSIONS.md section 6): Lambert,
-// GGX with Schlick's Fresnel, reflected or mirrored through the tangent
-// plane, a GGX dielectric interface that reflects, transmits or both, and
-// the Conty-Kulla sheen. Each lobe has
+// LAYERED_BSDF.md section 5.1, GLTF_PBR_EXTENSIONS.md section 6,
+// STANDARD_SURFACE.md section 6.2): Lambert and Oren-Nayar, GGX with
+// Schlick's Fresnel, reflected or mirrored through the tangent plane, GGX
+// with a conductor's, a GGX dielectric interface that reflects, transmits
+// or both, with or without its Fresnel term, and the Conty-Kulla sheen.
+// Each lobe has
 // its own unit normal in the shading frame and evaluates in the frame about
 // it (section 5.3); the functions here take directions already in that
 // frame, z along the lobe's normal. Values are f * |cos(theta_i)| about the
@@ -18,22 +20,11 @@ import bsdf.preview;
 import sampling.sampling;
 import common.spectrum;
 
-// The scene passes compile only what an implemented model builds: glTF PBR
-// stacks Lambert, GgxSchlick and Sheen lobes and a rough dielectric
-// reflection, each about its own normal, without attenuation. slangc inlines
-// every call, so a dielectric's refraction, thin wall and delta paths, which
-// nobody builds, would still be compiled, and validated, at each evaluation.
-// The CPU probe compiles everything (LOTUS_COMPOSED_FULL), and the model
-// task that first needs a part turns it on for the scene passes
-// (docs/design/GLTF_PBR_EXTENSIONS.md section 6.6).
-#ifndef LOTUS_COMPOSED_FULL
-#define LOTUS_COMPOSED_FULL 0
-#endif
-
 public static const uint kLambertLobe = 0;
 public static const uint kGgxSchlickLobe = 1;
 public static const uint kGgxDielectricLobe = 2;
 public static const uint kSheenLobe = 3;
+public static const uint kGgxConductorLobe = 4;
 
 // The sheen's roughness floor, as MaterialX's sheen_bsdf clamps it.
 public static const float kMinSheenRoughness = 0.005;
@@ -42,18 +33,24 @@ public static const float kMinSheenRoughness = 0.005;
 public static const uint kScatterReflect = 1;
 public static const uint kScatterTransmit = 2;
 public static const uint kScatterBoth = 3;
+// `T` without the Fresnel term: everything a microfacet does not reflect
+// totally is refracted, and a layer above supplies the interface's split
+// (docs/design/STANDARD_SURFACE.md section 6.3).
+public static const uint kScatterNoFresnel = 4;
+public static const uint kScatterRefract = kScatterTransmit | kScatterNoFresnel;
 
 public struct Lobe {
   public uint type;
   // Unit, in the shading frame.
   public float3 normal;
-  // Lambert's albedo, GgxSchlick's f0, Sheen's colour, or GgxDielectric's
-  // tint, which scales what it reflects and transmits.
+  // Lambert's albedo, GgxSchlick's f0, GgxConductor's index n, Sheen's
+  // colour, or GgxDielectric's tint, which scales what it reflects and
+  // transmits.
   public Spectrum color;
-  // GgxSchlick's f90.
+  // GgxSchlick's f90; GgxConductor's extinction k.
   public Spectrum f90;
   // GGX alpha, at least kMinAlpha; Sheen's roughness, at least
-  // kMinSheenRoughness.
+  // kMinSheenRoughness; Lambert's Oren-Nayar roughness, 0 for Lambert.
   public float alpha;
   // GgxDielectric's relative index eta_t / eta_i from the outgoing
   // direction's side, or a thin wall's index against its surroundings.
@@ -96,6 +93,27 @@ Lobe MakeLobe(uint type, float3 normal) {
 public Lobe MakeLambertLobe(Spectrum color, float3 normal) {
   Lobe lobe = MakeLobe(kLambertLobe, normal);
   lobe.color = color;
+  lobe.alpha = 0.0;
+  return lobe;
+}
+
+// MaterialX's oren_nayar_diffuse_bsdf without energy compensation: Oren and
+// Nayar's qualitative model. At roughness 0 it is the Lambert lobe.
+public Lobe MakeOrenNayarLobe(Spectrum color, float roughness, float3 normal) {
+  Lobe lobe = MakeLobe(kLambertLobe, normal);
+  lobe.color = color;
+  lobe.alpha = roughness;
+  return lobe;
+}
+
+// MaterialX's conductor_bsdf: GGX reflection with the unpolarized Fresnel
+// term of a conductor of complex index n + i k, per channel.
+public Lobe MakeGgxConductorLobe(Spectrum n, Spectrum k, float alpha,
+    float3 normal) {
+  Lobe lobe = MakeLobe(kGgxConductorLobe, normal);
+  lobe.color = n;
+  lobe.f90 = k;
+  lobe.alpha = max(alpha, kMinAlpha);
   return lobe;
 }
 
@@ -138,11 +156,7 @@ public Lobe MakeGgxDielectricLobe(float eta, Spectrum tint, float alpha,
 }
 
 public bool LobeIsDelta(Lobe lobe) {
-#if LOTUS_COMPOSED_FULL
   return lobe.type == kGgxDielectricLobe && lobe.smooth;
-#else
-  return false;
-#endif
 }
 
 // Whether the lobe scatters into the shading frame's hemisphere of wi: a
@@ -197,12 +211,49 @@ Spectrum SchlickFresnel(Spectrum f0, Spectrum f90, float cos_theta) {
   return f0 * (1.0 - weight) + f90 * weight;
 }
 
+// The unpolarized reflectance of a conductor of index n + i k at cos_theta
+// (Pharr et al., Physically Based Rendering, 4th edition, section 9.3).
+public float3 ConductorFresnel(float cos_theta, float3 n, float3 k) {
+  const float c = saturate(cos_theta);
+  const float cos2 = c * c;
+  const float sin2 = 1.0 - cos2;
+  const float3 n2 = n * n;
+  const float3 k2 = k * k;
+  const float3 t0 = n2 - k2 - sin2;
+  const float3 a2b2 = sqrt(t0 * t0 + 4.0 * n2 * k2);
+  const float3 t1 = a2b2 + cos2;
+  const float3 a = sqrt(max(0.5 * (a2b2 + t0), 0.0));
+  const float3 t2 = 2.0 * c * a;
+  const float3 rs = (t1 - t2) / (t1 + t2);
+  const float3 t3 = cos2 * a2b2 + sin2 * sin2;
+  const float3 t4 = t2 * sin2;
+  const float3 rp = rs * (t3 - t4) / (t3 + t4);
+  return 0.5 * (rp + rs);
+}
+
+// Oren and Nayar's qualitative factor on Lambert's value:
+// A + B max(s, 0) / max(cos_i, cos_o), s = wi . wo - cos_i cos_o.
+float OrenNayarFactor(float sigma, float3 wo, float3 wi) {
+  const float sigma2 = sigma * sigma;
+  const float a = 1.0 - 0.5 * sigma2 / (sigma2 + 0.33);
+  const float b = 0.45 * sigma2 / (sigma2 + 0.09);
+  const float s = dot(wi, wo) - wi.z * wo.z;
+  return a + (s > 0.0 ? b * s / max(wi.z, wo.z) : 0.0);
+}
+
 // The share of light the dielectric reflects about a microfacet at
 // cos_theta from the outgoing direction. A thin wall sums the
 // interreflections inside it, 2R / (1 + R).
 public float DielectricReflectance(Lobe lobe, float cos_theta) {
   const float r = FresnelDielectric(cos_theta, lobe.eta);
   return lobe.thin_walled ? 2.0 * r / (1.0 + r) : r;
+}
+
+// The share it transmits there: the rest, or everything when the lobe has
+// no Fresnel term of its own.
+float DielectricTransmittance(Lobe lobe, float cos_theta) {
+  return (lobe.scatter & kScatterNoFresnel) != 0
+      ? 1.0 : 1.0 - DielectricReflectance(lobe, cos_theta);
 }
 
 // GGX reflection's D * G2 / (4 cos(theta_o)), the f * cos(theta_i) of a
@@ -283,7 +334,6 @@ Spectrum DielectricValue(Lobe lobe, float3 wo, float3 wi) {
         (DielectricReflectance(lobe, dot(wo, h)) *
          GgxReflection(wo, wi, h, lobe.alpha));
   }
-#if LOTUS_COMPOSED_FULL
   if (!(wi.z < 0.0) || (lobe.scatter & kScatterTransmit) == 0) {
     return SpectrumConstant(0.0);
   }
@@ -291,18 +341,15 @@ Spectrum DielectricValue(Lobe lobe, float3 wo, float3 wi) {
     // The reflection mirrored through the tangent plane.
     const float3 mirrored = float3(wi.xy, -wi.z);
     const float3 h = normalize(wo + mirrored);
-    return lobe.color * ((1.0 - DielectricReflectance(lobe, dot(wo, h))) *
+    return lobe.color * (DielectricTransmittance(lobe, dot(wo, h)) *
         GgxReflection(wo, mirrored, h, lobe.alpha));
   }
   const Refraction refraction = GgxRefraction(wo, wi, lobe.alpha, lobe.eta);
   if (!(refraction.value > 0.0)) {
     return SpectrumConstant(0.0);
   }
-  return lobe.color * ((1.0 - DielectricReflectance(lobe, refraction.cos_oh)) *
+  return lobe.color * (DielectricTransmittance(lobe, refraction.cos_oh) *
       refraction.value);
-#else
-  return SpectrumConstant(0.0);
-#endif
 }
 
 // f * |cos(theta_i)| of the lobe's non-delta components, in its frame.
@@ -312,7 +359,23 @@ public Spectrum LobeValue(Lobe lobe, float3 wo, float3 wi) {
   }
   switch (lobe.type) {
   case kLambertLobe:
-    return wi.z > 0.0 ? lobe.color * (wi.z / kPi) : SpectrumConstant(0.0);
+    if (!(wi.z > 0.0)) {
+      return SpectrumConstant(0.0);
+    }
+    if (lobe.alpha > 0.0) {
+      return lobe.color *
+          (wi.z / kPi * OrenNayarFactor(lobe.alpha, wo, wi));
+    }
+    return lobe.color * (wi.z / kPi);
+  case kGgxConductorLobe: {
+    if (!(wi.z > 0.0)) {
+      return SpectrumConstant(0.0);
+    }
+    const float3 h = normalize(wo + wi);
+    return SpectrumFromRgb(ConductorFresnel(dot(wo, h),
+               SpectrumToRgb(lobe.color), SpectrumToRgb(lobe.f90))) *
+        lobe.compensation * GgxReflection(wo, wi, h, lobe.alpha);
+  }
   case kGgxSchlickLobe: {
     const float3 wr = lobe.transmit ? float3(wi.xy, -wi.z) : wi;
     if (!(wr.z > 0.0)) {
@@ -342,7 +405,6 @@ float DielectricPdf(Lobe lobe, float3 wo, float3 wi) {
     const float choice = both ? DielectricReflectance(lobe, dot(wo, h)) : 1.0;
     return choice * GgxReflectionPdf(wo, h, lobe.alpha);
   }
-#if LOTUS_COMPOSED_FULL
   if (!(wi.z < 0.0) || (lobe.scatter & kScatterTransmit) == 0) {
     return 0.0;
   }
@@ -360,9 +422,6 @@ float DielectricPdf(Lobe lobe, float3 wo, float3 wi) {
   const float choice =
       both ? 1.0 - DielectricReflectance(lobe, refraction.cos_oh) : 1.0;
   return choice * refraction.pdf;
-#else
-  return 0.0;
-#endif
 }
 
 // The solid-angle density with which LobeSample returns wi as a non-delta
@@ -374,6 +433,9 @@ public float LobePdf(Lobe lobe, float3 wo, float3 wi) {
   switch (lobe.type) {
   case kLambertLobe:
     return wi.z > 0.0 ? wi.z / kPi : 0.0;
+  case kGgxConductorLobe:
+    return wi.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wi), lobe.alpha)
+                      : 0.0;
   case kGgxSchlickLobe: {
     const float3 wr = lobe.transmit ? float3(wi.xy, -wi.z) : wi;
     return wr.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wr), lobe.alpha)
@@ -413,7 +475,8 @@ bool SampleSmoothDielectric(Lobe lobe, float3 wo, float u,
         (lobe.scatter == kScatterBoth ? 1.0 : reflectance);
     return reflectance > 0.0;
   }
-  const float share = lobe.scatter == kScatterBoth ? 1.0 : 1.0 - reflectance;
+  const float share = lobe.scatter == kScatterBoth ||
+      (lobe.scatter & kScatterNoFresnel) != 0 ? 1.0 : 1.0 - reflectance;
   if (lobe.thin_walled) {
     sample.wi = -wo;
     sample.delta_weight = lobe.color * share;
@@ -432,27 +495,23 @@ bool SampleSmoothDielectric(Lobe lobe, float3 wo, float u,
 
 bool SampleDielectric(Lobe lobe, float3 wo, float3 u,
     inout LobeSampleResult sample) {
-#if LOTUS_COMPOSED_FULL
   if (lobe.smooth) {
     return SampleSmoothDielectric(lobe, wo, u.z, sample);
   }
-#endif
   const float3 h = SampleGgxVisibleNormal(wo, lobe.alpha, u.xy);
   const float cos_oh = dot(wo, h);
   if (!(cos_oh > 0.0)) {
     return false;
   }
-  const float3 reflected = 2.0 * cos_oh * h - wo;
-  bool reflect = lobe.scatter == kScatterReflect;
-  if (lobe.scatter == kScatterBoth) {
-    reflect = u.z < DielectricReflectance(lobe, cos_oh);
+  // Keep reflection independent of the refraction calculation. In
+  // particular glTF's clearcoat only needs the reflected direction.
+  if (lobe.scatter == kScatterReflect ||
+      (lobe.scatter == kScatterBoth && u.z < DielectricReflectance(lobe, cos_oh))) {
+    sample.wi = 2.0 * cos_oh * h - wo;
+    return sample.wi.z > 0.0;
   }
-  if (reflect) {
-    sample.wi = reflected;
-    return reflected.z > 0.0;
-  }
-#if LOTUS_COMPOSED_FULL
   if (lobe.thin_walled) {
+    const float3 reflected = 2.0 * cos_oh * h - wo;
     sample.wi = float3(reflected.xy, -reflected.z);
     return reflected.z > 0.0;
   }
@@ -463,9 +522,6 @@ bool SampleDielectric(Lobe lobe, float3 wo, float3 u,
   }
   sample.wi = -wo / lobe.eta + (cos_oh / lobe.eta - sqrt(1.0 - sin2_t)) * h;
   return sample.wi.z < 0.0;
-#else
-  return false;
-#endif
 }
 
 // Draws a direction in the lobe's frame from u.xy, and from u.z where the
@@ -483,6 +539,11 @@ public bool LobeSample(Lobe lobe, float3 wo, float3 u,
   case kLambertLobe:
     sample.wi = SampleCosineHemisphere(u.xy);
     return sample.wi.z > 0.0;
+  case kGgxConductorLobe: {
+    const float3 h = SampleGgxVisibleNormal(wo, lobe.alpha, u.xy);
+    sample.wi = 2.0 * dot(wo, h) * h - wo;
+    return sample.wi.z > 0.0;
+  }
   case kGgxSchlickLobe: {
     const float3 h = SampleGgxVisibleNormal(wo, lobe.alpha, u.xy);
     sample.wi = 2.0 * dot(wo, h) * h - wo;

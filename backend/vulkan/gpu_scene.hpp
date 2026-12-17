@@ -85,6 +85,7 @@ inline constexpr std::uint32_t kMaterialFlagShift = 8;
 // UsdPreviewSurface's flags.
 inline constexpr std::uint32_t kPreviewSpecularWorkflow = 1U;
 inline constexpr std::uint32_t kPreviewThinWalled = 2U;
+inline constexpr std::uint32_t kStandardThinWalled = 1U;
 
 // One material table element: the material IR as the scene pass evaluates
 // it (docs/design/MATERIAL_IR_V2.md section 5). Its mirror is
@@ -107,10 +108,10 @@ struct GpuMaterialRecord {
   // strength, the dielectric's reflectance at normal incidence, specular
   // and transmission; specular colour and clearcoat; sheen colour and
   // roughness; clearcoat roughness and ior. The stride is the largest
-  // model's block (docs/design/GLTF_PBR_EXTENSIONS.md section 4).
-  float parameters[6][4];
+  // model's block (docs/design/STANDARD_SURFACE.md section 4).
+  float parameters[9][4];
 };
-static_assert(sizeof(GpuMaterialRecord) == 144);
+static_assert(sizeof(GpuMaterialRecord) == 192);
 
 // One light table element: an emissive triangle, chosen by the alias
 // method. Its mirror is `LightRecord` in shaders/common/scene.slang. The

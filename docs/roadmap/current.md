@@ -63,7 +63,15 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    with every reference that holds no glTF material unchanged, and seven
    accepted changes to the contract's text
    ([§11](../design/GLTF_PBR_EXTENSIONS.md#11-changes-found-in-implementation)).
-8. **LOTUS-MATERIALX-07.** Standard Surface with its own composition.
+8. **LOTUS-MATERIALX-07.** Standard Surface with its own composition. Its
+   [contract](../design/STANDARD_SURFACE.md) is accepted, with ten
+   [points settled in review](../design/STANDARD_SURFACE.md#10-points-settled-in-review):
+   among them anisotropy left to a contract of its own, new references
+   for the three fixtures that author Standard Surface, and the growth of
+   the material and reservoir records. The IR, device readback, both
+   integrators and the headless furnace, transmission and emission checks
+   use the new closure. The Hydra reader, fixture migration, textured
+   Standard Surface fixture and acceptance report remain in progress.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
    table.

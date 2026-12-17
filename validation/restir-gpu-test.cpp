@@ -141,8 +141,8 @@ void SpatialArithmetic(OffscreenRenderer& renderer, Integrator integrator,
       const auto actual = f.Temporal({}, temporal);
       Check(actual.restir.spatial.size() == 4096 && actual.restir.spatial_sources.size() == 4096 &&
           actual.restir.spatial_row_pitch == 64 * sizeof(RestirReusePixel), "spatial debug extent");
-      // Temporal's 672 plus the spatial input and sources with their mirrors.
-      Check(actual.restir.reservoir_bytes == 832 * 4096, "spatial memory accounting");
+      // Temporal's 768 plus the spatial input and sources with their mirrors.
+      Check(actual.restir.reservoir_bytes == 928 * 4096, "spatial memory accounting");
       if (actual.restir.timestamp_available)
         Check(actual.restir.spatial_gpu_ms > 0, "spatial timestamp missing");
       Check(actual.restir.history_available == (temporal && frame != 0), "spatial temporal availability");
@@ -450,9 +450,9 @@ void TemporalArithmetic(OffscreenRenderer& renderer, Integrator integrator) {
     Check(actual.restir.available && actual.restir.temporal.size() == 4096 &&
         actual.restir.temporal_row_pitch == 64 * sizeof(RestirReusePixel) &&
         actual.restir.history_available == (frame != 0), "temporal reservoir publication");
-    // Initial 48 + 48, two 64-byte histories and their mirror, two 128-byte
+    // Initial 48 + 48, two 64-byte histories and their mirror, two 208-byte
     // surfaces without one.
-    Check(actual.restir.reservoir_bytes == 672 * 4096, "temporal reservoir memory accounting");
+    Check(actual.restir.reservoir_bytes == 768 * 4096, "temporal reservoir memory accounting");
     if (actual.restir.timestamp_available)
       Check(actual.restir.temporal_gpu_ms > 0, "temporal reservoir timestamp");
     if (frame != 0)
@@ -1173,6 +1173,39 @@ void BsdfPartition(OffscreenRenderer& renderer, Integrator integrator) {
   std::cout << "BSDF partition: independent fresh RGB, 3 proposals x 4 modes; 3 reuse frames PASS\n";
 }
 
+// Reuse must reconstruct the coated dielectric and its underlying sheen
+// from the stored terms, even on frames with both reuse passes active.
+void StandardSurfaceFurnace(OffscreenRenderer& renderer, Integrator integrator) {
+  Fixture f(renderer, integrator, 64);
+  PlaneWorld(f.world, 100);
+  Material material;
+  auto& surface = material.surface.emplace<StandardSurface>();
+  surface.base_color.value = {1, 1, 1};
+  surface.specular_roughness.value = 0.55F;
+  surface.coat.value = 0.65F;
+  surface.coat_roughness.value = 0.45F;
+  surface.sheen.value = 0.5F;
+  surface.sheen_roughness.value = 0.6F;
+  f.world.SetMaterial("/diffuse", material);
+  Light sky;
+  sky.shape = LightShape::Distant;
+  sky.angle = 360;
+  sky.radiance = {1, 2, 3};
+  f.world.SetLight("/sky", sky);
+  f.settings.restir_spatial = true;
+  f.settings.restir_temporal = true;
+  std::array<double, 3> mean{};
+  for (unsigned i = 0; i < 16; ++i) {
+    const auto frame = f.Temporal();
+    Check(!frame.restir.spatial.empty() && (i == 0 || frame.restir.history_available),
+        "Standard Surface reservoir history unavailable");
+    const auto value = Mean(frame);
+    for (int c = 0; c < 3; ++c) mean[c] += value[c] / 16;
+  }
+  for (int c = 0; c < 3; ++c)
+    Near(mean[c], sky.radiance[c], 0.02 * sky.radiance[c], "Standard Surface reuse furnace");
+}
+
 void GlossyFurnace(OffscreenRenderer& renderer, Integrator integrator) {
   const std::array<float, 3> reflectance{0.9F, 0.55F, 0.2F};
   std::array<double, 3> integral{};
@@ -1467,13 +1500,21 @@ int main(int argc, char** argv) try {
   if (!renderer->RayQueryCapability().available) {
     std::cout << "SKIP: " << renderer->RayQueryCapability().detail << '\n'; return 77;
   }
+  if (argc > 3 && std::string(argv[3]) == "--standard-only") {
+    StandardSurfaceFurnace(*renderer, Integrator::Reference);
+    renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
+    Check(renderer != nullptr, detail.c_str());
+    StandardSurfaceFurnace(*renderer, Integrator::Wavefront);
+    std::cout << "PASS: Standard Surface temporal and spatial reuse under both integrators\n";
+    return 0;
+  }
   for (auto integrator : {Integrator::Reference, Integrator::Wavefront}) {
     // Fresh scene extraction and renderer ownership for each independent fixture.
     const unsigned first_test = argc > 3 && std::string(argv[3]) == "--bsdf-only" ? 27U :
         argc > 3 && std::string(argv[3]) == "--visibility-only" ? 25U :
         argc > 3 && std::string(argv[3]) == "--spatial-only" ? 11U :
         argc > 3 && std::string(argv[3]) == "--mirrors-only" ? 31U : 0U;
-    for (unsigned test = first_test; test < 32; ++test) {
+    for (unsigned test = first_test; test < 33; ++test) {
       renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
       Check(renderer != nullptr, detail.c_str());
       if (test == 0) Arithmetic(*renderer, integrator);
@@ -1507,6 +1548,7 @@ int main(int argc, char** argv) try {
       if (test == 28) GlossyFurnace(*renderer, integrator);
       if (test == 29) EmissiveLifecycle(*renderer, integrator, false);
       if (test == 30) EmissiveLifecycle(*renderer, integrator, true);
+      if (test == 32) StandardSurfaceFurnace(*renderer, integrator);
       if (test == 31) {
         auto lazy = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
         Check(lazy != nullptr, detail.c_str());

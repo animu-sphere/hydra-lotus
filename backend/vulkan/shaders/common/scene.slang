@@ -80,6 +80,26 @@ static const uint kGltfSheenRoughnessSlot = 13;
 // ShadingModel, and UsdPreviewSurface's flags (gpu_scene.hpp).
 static const uint kUsdPreviewSurface = 0;
 static const uint kGltfPbr = 1;
+static const uint kStandardSurface = 2;
+static const uint kStandardThinWalled = 1;
+static const uint kStandardBaseSlot = 2;
+static const uint kStandardBaseColorSlot = 3;
+static const uint kStandardDiffuseRoughnessSlot = 4;
+static const uint kStandardMetalnessSlot = 5;
+static const uint kStandardSpecularSlot = 6;
+static const uint kStandardSpecularColorSlot = 7;
+static const uint kStandardSpecularRoughnessSlot = 8;
+static const uint kStandardTransmissionSlot = 9;
+static const uint kStandardTransmissionColorSlot = 10;
+static const uint kStandardSheenSlot = 11;
+static const uint kStandardSheenColorSlot = 12;
+static const uint kStandardSheenRoughnessSlot = 13;
+static const uint kStandardCoatSlot = 14;
+static const uint kStandardCoatColorSlot = 15;
+static const uint kStandardCoatRoughnessSlot = 16;
+static const uint kStandardCoatNormalSlot = 17;
+static const uint kStandardEmissionSlot = 18;
+static const uint kStandardEmissionColorSlot = 19;
 static const uint kMaterialFlagShift = 8;
 static const uint kPreviewSpecularWorkflow = 1;
 static const uint kPreviewThinWalled = 2;
@@ -104,7 +124,10 @@ public struct MaterialRecord {
   // metallic; emissive strength, the dielectric's reflectance at normal
   // incidence, specular and transmission; specular colour and clearcoat;
   // sheen colour and roughness; clearcoat roughness and ior.
-  public float4 parameters[6];
+  // Standard Surface: six colour/weight pairs (base, specular, transmission,
+  // sheen, coat, emission), eight scalar parameters, the two coat effects
+  // and the specular and coat reflectances at normal incidence.
+  public float4 parameters[9];
 };
 
 // Mirrors GpuLightRecord in gpu_scene.hpp: one emissive triangle of the
@@ -309,6 +332,7 @@ public struct SurfaceHit {
   // What a glTF PBR hit's closure was built from, which a stored reservoir
   // surface keeps (docs/design/GLTF_PBR_EXTENSIONS.md section 6.7).
   public GltfPbrTerms gltf;
+  public StandardSurfaceTerms standard;
   public Spectrum emission;
 };
 
@@ -587,10 +611,58 @@ float3 GltfEmission(MaterialRecord material, float2 st) {
       strength;
 }
 
-// The material's emission at texture coordinates `st`. The GPU scene holds
-// no model but these until the others have parameters.
-float3 Emission(MaterialRecord material, float2 st) {
+// A scalar in [0, 1] from a lookup channel or its constant.
+float UnitScalar(MaterialRecord material, uint slot, float2 st,
+    float constant) {
+  if (!Textured(material, 1u << slot)) {
+    return constant;
+  }
+  const TextureInputRecord input = MaterialInput(material, slot);
+  if (input.mode == kConstantInput) {
+    return constant;
+  }
+  return saturate(Lookup(input, st)[input.channel]);
+}
+
+float3 MeshNormal(InstanceRecord instance, Hit hit, float3 normal, float3 direction) {
+  if (instance.normals != 0) {
+    const uint corner = hit.primitive * 3;
+    const float3x3 normals = float3x3(((float3*)instance.normals)[corner],
+        ((float3*)instance.normals)[corner + 1],
+        ((float3*)instance.normals)[corner + 2]);
+    return ShadingNormal(normals, hit.barycentrics,
+        instance.world_from_object, normal, direction);
+  }
+  return normal;
+}
+
+float3 UnitColor(MaterialRecord material, uint slot, float2 st, float3 constant) {
+  if (!Textured(material, 1u << slot)) return constant;
+  return saturate(Lookup(MaterialInput(material, slot), st).xyz);
+}
+
+float3 StandardEmission(MaterialRecord material, float2 st, float mu) {
+  float strength = material.parameters[5].w;
+  if (Textured(material, 1u << kStandardEmissionSlot)) {
+    const TextureInputRecord input = MaterialInput(material, kStandardEmissionSlot);
+    strength = max(0.0, Lookup(input, st)[input.channel]);
+  }
+  float3 color = material.parameters[5].xyz;
+  if (Textured(material, 1u << kStandardEmissionColorSlot)) {
+    color = max(0.0, Lookup(MaterialInput(material, kStandardEmissionColorSlot), st).xyz);
+  }
+  if (!(strength > 0.0)) return float3(0.0);
+  const float coat = UnitScalar(material, kStandardCoatSlot, st, material.parameters[4].w);
+  const float3 tint = UnitColor(material, kStandardCoatColorSlot, st, material.parameters[4].xyz);
+  const Spectrum factor = StandardEmissionFromF0(coat, SpectrumFromRgb(tint),
+      material.parameters[8].w, mu);
+  return strength * color * SpectrumToRgb(factor);
+}
+
+float3 Emission(MaterialRecord material, float2 st, float mu) {
   switch (MaterialModel(material)) {
+  case kStandardSurface:
+    return StandardEmission(material, st, mu);
   case kGltfPbr:
     return GltfEmission(material, st);
   case kUsdPreviewSurface:
@@ -653,10 +725,16 @@ LightSample SampleTriangle(uint light, LightRecord chosen, float2 u,
                           hit.barycentrics.y * (p2 - p0);
   const float3 normal = normalize(cross(p1 - p0, p2 - p0));
   const float area = TriangleArea(p0, p1, p2);
-  const Spectrum radiance = SpectrumFromRgb(
-      Emission(material, HitTexcoords(instance, material, hit)) * Coverage(hit));
   const float3 toward = position - origin;
   const float distance2 = dot(toward, toward);
+  float mu = 1.0;
+  if (MaterialModel(material) == kStandardSurface && distance2 > 0.0) {
+    const float3 direction = toward * rsqrt(distance2);
+    const float3 facing = dot(normal, direction) > 0.0 ? -normal : normal;
+    mu = dot(MeshNormal(instance, hit, facing, direction), -direction);
+  }
+  const Spectrum radiance = SpectrumFromRgb(
+      Emission(material, HitTexcoords(instance, material, hit), mu) * Coverage(hit));
   if (!(area > 0.0) || !(distance2 > 0.0) || MaxComponent(radiance) <= 0.0) {
     return NoLight();
   }
@@ -1177,6 +1255,15 @@ public Spectrum CrossedLights(float3 origin, float3 direction, float distance,
   return sum;
 }
 
+// Correct winding for a mirrored instance before choosing the IOR ratio.
+bool Entering(InstanceRecord instance, float3 normal, float3 direction) {
+  const float3 c0 = mul(instance.world_from_object, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+  const float3 c1 = mul(instance.world_from_object, float4(0.0, 1.0, 0.0, 0.0)).xyz;
+  const float3 c2 = mul(instance.world_from_object, float4(0.0, 0.0, 1.0, 0.0)).xyz;
+  const float3 outward = dot(c0, cross(c1, c2)) < 0.0 ? -normal : normal;
+  return dot(outward, direction) < 0.0;
+}
+
 // Evaluates a UsdPreviewSurface material at a hit whose geometry `surface`
 // already holds: its inputs, the mapped shading normal, the BSDF, the
 // emission and the surface summary. `normal` is the triangle's unit winding
@@ -1234,11 +1321,7 @@ void EvaluatePreview(MaterialRecord material, InstanceRecord instance,
   bool entering = true;
   const float transmission = material.parameters[3].w;
   if (transmission > 0.0) {
-    const float3 c0 = mul(instance.world_from_object, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-    const float3 c1 = mul(instance.world_from_object, float4(0.0, 1.0, 0.0, 0.0)).xyz;
-    const float3 c2 = mul(instance.world_from_object, float4(0.0, 0.0, 1.0, 0.0)).xyz;
-    const float3 outward = dot(c0, cross(c1, c2)) < 0.0 ? -normal : normal;
-    entering = dot(outward, direction) < 0.0;
+    entering = Entering(instance, normal, direction);
   }
   const PreviewClosure closure = MakePreviewClosure(
       SpectrumFromRgb(surface.base_color),
@@ -1257,20 +1340,6 @@ void EvaluatePreview(MaterialRecord material, InstanceRecord instance,
       : surface.base_color;
   surface.specular_roughness = surface.roughness;
   surface.specular_share = surface.metallic + 0.04 * (1.0 - surface.metallic);
-}
-
-// A scalar glTF PBR input in [0, 1]: its lookup's channel where the slot is
-// textured, its constant otherwise.
-float GltfScalar(MaterialRecord material, uint slot, float2 st,
-    float constant) {
-  if (!Textured(material, 1u << slot)) {
-    return constant;
-  }
-  const TextureInputRecord input = MaterialInput(material, slot);
-  if (input.mode == kConstantInput) {
-    return constant;
-  }
-  return saturate(Lookup(input, st)[input.channel]);
 }
 
 // Evaluates a glTF PBR material at a hit, as EvaluatePreview does a
@@ -1327,14 +1396,14 @@ void EvaluateGltfPbr(MaterialRecord material, InstanceRecord instance,
           (1u << kGltfClearcoatNormalSlot) | (1u << kGltfSheenColorSlot) |
           (1u << kGltfSheenRoughnessSlot))) {
     const float2 st = HitTexcoords(instance, material, hit);
-    specular = GltfScalar(material, kGltfSpecularSlot, st, specular);
+    specular = UnitScalar(material, kGltfSpecularSlot, st, specular);
     transmission =
-        GltfScalar(material, kGltfTransmissionSlot, st, transmission);
-    clearcoat = GltfScalar(material, kGltfClearcoatSlot, st, clearcoat);
-    clearcoat_roughness = GltfScalar(material, kGltfClearcoatRoughnessSlot, st,
+        UnitScalar(material, kGltfTransmissionSlot, st, transmission);
+    clearcoat = UnitScalar(material, kGltfClearcoatSlot, st, clearcoat);
+    clearcoat_roughness = UnitScalar(material, kGltfClearcoatRoughnessSlot, st,
         clearcoat_roughness);
     sheen_roughness =
-        GltfScalar(material, kGltfSheenRoughnessSlot, st, sheen_roughness);
+        UnitScalar(material, kGltfSheenRoughnessSlot, st, sheen_roughness);
     TextureInputRecord input = MaterialInput(material, kGltfSpecularColorSlot);
     if (Textured(material, 1u << kGltfSpecularColorSlot) &&
         input.mode != kConstantInput) {
@@ -1402,6 +1471,71 @@ void EvaluateGltfPbr(MaterialRecord material, InstanceRecord instance,
       max(f0.x, max(f0.y, f0.z)) * (1.0 - surface.metallic);
 }
 
+void EvaluateStandardSurface(MaterialRecord material, InstanceRecord instance,
+    Hit hit, float3 edge1, float3 edge2, float3 normal, float3 direction,
+    inout SurfaceHit surface) {
+  const float2 st = HitTexcoords(instance, material, hit);
+  const float3 mesh_normal = surface.shading_normal;
+  StandardSurfaceInputs inputs = MakeStandardSurfaceInputs();
+  inputs.base_color = SpectrumFromRgb(UnitColor(material, kStandardBaseColorSlot, st, material.parameters[0].xyz));
+  inputs.base = UnitScalar(material, kStandardBaseSlot, st, material.parameters[0].w);
+  inputs.specular_color = SpectrumFromRgb(UnitColor(material, kStandardSpecularColorSlot, st, material.parameters[1].xyz));
+  inputs.specular = UnitScalar(material, kStandardSpecularSlot, st, material.parameters[1].w);
+  inputs.transmission_color = SpectrumFromRgb(UnitColor(material, kStandardTransmissionColorSlot, st, material.parameters[2].xyz));
+  inputs.transmission = UnitScalar(material, kStandardTransmissionSlot, st, material.parameters[2].w);
+  inputs.sheen_color = SpectrumFromRgb(UnitColor(material, kStandardSheenColorSlot, st, material.parameters[3].xyz));
+  inputs.sheen = UnitScalar(material, kStandardSheenSlot, st, material.parameters[3].w);
+  inputs.coat_color = SpectrumFromRgb(UnitColor(material, kStandardCoatColorSlot, st, material.parameters[4].xyz));
+  inputs.coat = UnitScalar(material, kStandardCoatSlot, st, material.parameters[4].w);
+  inputs.diffuse_roughness = UnitScalar(material, kStandardDiffuseRoughnessSlot, st, material.parameters[6].x);
+  inputs.metalness = UnitScalar(material, kStandardMetalnessSlot, st, material.parameters[6].y);
+  inputs.specular_roughness = UnitScalar(material, kStandardSpecularRoughnessSlot, st, material.parameters[6].z);
+  inputs.specular_ior = material.parameters[6].w;
+  inputs.sheen_roughness = UnitScalar(material, kStandardSheenRoughnessSlot, st, material.parameters[7].x);
+  inputs.coat_roughness = UnitScalar(material, kStandardCoatRoughnessSlot, st, material.parameters[7].y);
+  inputs.coat_ior = material.parameters[7].z;
+  inputs.transmission_extra_roughness = material.parameters[7].w;
+  inputs.coat_affect_color = material.parameters[8].x;
+  inputs.coat_affect_roughness = material.parameters[8].y;
+  inputs.thin_walled = MaterialFlag(material, kStandardThinWalled);
+  inputs.entering = Entering(instance, normal, direction);
+  float3 tangent = material.geometry_normal.xyz;
+  const TextureInputRecord map = MaterialInput(material, kNormalSlot);
+  if (map.mode != kConstantInput) tangent = clamp(Lookup(map, st).xyz, -1.0, 1.0);
+  if (any(tangent != float3(0.0, 0.0, 1.0))) {
+    surface.shading_normal = MappedNormal(tangent,
+        TangentFrame(instance, map, hit, edge1, edge2, mesh_normal), surface.normal, direction);
+  }
+  const ShadingFrame basis = MakeShadingFrame(surface.shading_normal);
+  const float3 wo = basis.ToLocal(-direction);
+  if (inputs.coat > 0.0) {
+    float3 coat_normal = mesh_normal;
+    const TextureInputRecord coat_map = MaterialInput(material, kStandardCoatNormalSlot);
+    if (coat_map.mode != kConstantInput) {
+      const float3 coat_tangent = clamp(Lookup(coat_map, st).xyz, -1.0, 1.0);
+      if (any(coat_tangent != float3(0.0, 0.0, 1.0))) {
+        coat_normal = MappedNormal(coat_tangent,
+            TangentFrame(instance, coat_map, hit, edge1, edge2, mesh_normal), surface.normal, direction);
+      }
+    }
+    inputs.coat_normal = normalize(basis.ToLocal(coat_normal));
+  }
+  SceneAlbedoTables tables;
+  surface.standard = MakeStandardSurfaceTerms(inputs, wo, tables);
+  surface.bsdf = MakeBsdfClosure(kStandardSurfaceClosure,
+      MakeStandardSurfaceClosure(surface.standard, wo));
+  surface.emission = SpectrumFromRgb(StandardEmission(material, st, dot(mesh_normal, -direction)));
+  surface.base_color = inputs.base * SpectrumToRgb(inputs.base_color);
+  surface.metallic = inputs.metalness;
+  surface.roughness = inputs.specular_roughness;
+  surface.specular_roughness = sqrt(surface.standard.alpha);
+  surface.albedo = lerp(SpectrumToRgb(surface.standard.diffuse_color),
+      SpectrumToRgb(inputs.transmission_color),
+      inputs.transmission * (1.0 - inputs.metalness));
+  surface.specular_share = lerp(inputs.specular * material.parameters[8].z,
+      1.0, inputs.metalness);
+}
+
 // Surface hit reconstruction from the instance record and the geometry and
 // material it addresses. Interpolating the world-space corners keeps the
 // position on the triangle's plane.
@@ -1420,21 +1554,19 @@ public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
   const float3 normal = normalize(cross(p1 - p0, p2 - p0));
   surface.area = TriangleArea(p0, p1, p2);
   surface.normal = dot(normal, direction) > 0.0 ? -normal : normal;
-  surface.shading_normal = surface.normal;
-  if (instance.normals != 0) {
-    const uint corner = hit.primitive * 3;
-    const float3x3 normals = float3x3(((float3*)instance.normals)[corner],
-        ((float3*)instance.normals)[corner + 1],
-        ((float3*)instance.normals)[corner + 2]);
-    surface.shading_normal = ShadingNormal(normals, hit.barycentrics,
-        instance.world_from_object, surface.normal, direction);
-  }
+  surface.shading_normal = MeshNormal(instance, hit, surface.normal, direction);
   const MaterialRecord material =
       path_constants.materials[instance.material_slot];
   SceneAlbedoTables no_tables;
+  surface.standard = MakeStandardSurfaceTerms(MakeStandardSurfaceInputs(),
+      float3(0.0, 0.0, -1.0), no_tables);
   surface.gltf = MakeGltfPbrTerms(MakeGltfPbrInputs(SpectrumConstant(0.0),
       1.0, 0.0), float3(0.0, 0.0, -1.0), no_tables);
   switch (MaterialModel(material)) {
+  case kStandardSurface:
+    EvaluateStandardSurface(material, instance, hit, p1 - p0, p2 - p0, normal,
+        direction, surface);
+    break;
   case kGltfPbr:
     EvaluateGltfPbr(material, instance, hit, p1 - p0, p2 - p0, direction,
         surface);

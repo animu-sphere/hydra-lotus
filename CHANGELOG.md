@@ -9,6 +9,12 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ### Changed
 
+- LOTUS-MATERIALX-07 adds [Standard Surface](docs/design/STANDARD_SURFACE.md)
+  to the material IR and both Vulkan integrators. Hydra still translates
+  Standard Surface networks to the Preview subset. Rebuild consumers of
+  `Lotus::Material` for the new layout. Texture slots grow from 14 to 20,
+  the GPU material record from 144 to 192 bytes and the stored reservoir
+  surface from 160 to 208 bytes.
 - For glTF PBR's extensions the GPU material record grows from 128 to 144
   bytes and the stored reservoir surface from 144 to 160,
   `kMaterialTextureInputs` from 7 to 14, and the albedo tables from 75,776

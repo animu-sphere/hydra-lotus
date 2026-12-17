@@ -79,6 +79,8 @@ static const int kOpAdd = 8;         // pops two ranges
 static const int kOpSheen = 9;       // colour rgb, roughness, normal xyz
 static const int kOpTransmit = 10;   // kOpSchlick's operands: the lobe mirrored
 static const int kOpLayerScalar = 11;  // pops base, then top
+static const int kOpOrenNayar = 12;  // colour rgb, roughness, normal xyz
+static const int kOpConductor = 13;  // n rgb, k rgb, alpha, normal xyz, compensate
 
 ComposedBuilder ProbeBuilder(float* program, float* table_data, float3 wo) {
   ProbeTables tables;
@@ -108,6 +110,21 @@ ComposedBuilder ProbeBuilder(float* program, float* table_data, float3 wo) {
           SpectrumFromRgb(Load3(program + at + 4)), program[at + 7],
           Load3(program + at + 8), program[at + 11] != 0.0);
       lobe.transmit = true;
+      const uint k = ComposedAdd(closure, lobe, wo, tables);
+      stack[depth++] = uint2(k, k + 1);
+      at += 12;
+    } else if (op == kOpOrenNayar) {
+      const uint k = ComposedAdd(closure, MakeOrenNayarLobe(
+          SpectrumFromRgb(Load3(program + at + 1)), program[at + 4],
+          Load3(program + at + 5)), wo, tables);
+      stack[depth++] = uint2(k, k + 1);
+      at += 8;
+    } else if (op == kOpConductor) {
+      Lobe lobe = MakeGgxConductorLobe(
+          SpectrumFromRgb(Load3(program + at + 1)),
+          SpectrumFromRgb(Load3(program + at + 4)), program[at + 7],
+          Load3(program + at + 8));
+      lobe.compensate = program[at + 11] != 0.0;
       const uint k = ComposedAdd(closure, lobe, wo, tables);
       stack[depth++] = uint2(k, k + 1);
       at += 12;
@@ -271,6 +288,83 @@ __extern_cpp export int LotusProbeGltfSample(float* material, float* tables,
   result[7] = sample.delta ? 1.0 : 0.0;
   result[8] = sample.transmitted ? 1.0 : 0.0;
   return success ? 1 : 0;
+}
+
+// --- Standard Surface (docs/design/STANDARD_SURFACE.md section 7.2) ----------
+
+// m: kStandardFloats floats in the order of Standard::Pack in bsdf-test.cpp.
+StandardSurfaceTerms ProbeStandardTerms(float* m, float* table_data,
+    float3 wo) {
+  ProbeTables tables;
+  tables.data = table_data;
+  StandardSurfaceInputs inputs = MakeStandardSurfaceInputs();
+  inputs.base = m[0];
+  inputs.base_color = SpectrumFromRgb(Load3(m + 1));
+  inputs.diffuse_roughness = m[4];
+  inputs.metalness = m[5];
+  inputs.specular = m[6];
+  inputs.specular_color = SpectrumFromRgb(Load3(m + 7));
+  inputs.specular_roughness = m[10];
+  inputs.specular_ior = m[11];
+  inputs.transmission = m[12];
+  inputs.transmission_color = SpectrumFromRgb(Load3(m + 13));
+  inputs.transmission_extra_roughness = m[16];
+  inputs.thin_walled = m[17] != 0.0;
+  inputs.entering = m[18] != 0.0;
+  inputs.sheen = m[19];
+  inputs.sheen_color = SpectrumFromRgb(Load3(m + 20));
+  inputs.sheen_roughness = m[23];
+  inputs.coat = m[24];
+  inputs.coat_color = SpectrumFromRgb(Load3(m + 25));
+  inputs.coat_roughness = m[28];
+  inputs.coat_ior = m[29];
+  inputs.coat_normal = Load3(m + 30);
+  inputs.coat_affect_color = m[33];
+  inputs.coat_affect_roughness = m[34];
+  return MakeStandardSurfaceTerms(inputs, wo, tables);
+}
+
+BsdfClosure ProbeStandard(float* m, float* table_data, float3 wo,
+    int stored) {
+  StandardSurfaceTerms terms = ProbeStandardTerms(m, table_data, wo);
+  if (stored == 1) {
+    float lanes[kStandardSurfaceLanes];
+    PackStandardSurfaceTerms(terms, lanes);
+    terms = UnpackStandardSurfaceTerms(lanes);
+  }
+  return MakeBsdfClosure(kStandardSurfaceClosure,
+      MakeStandardSurfaceClosure(terms, wo, stored != 2));
+}
+
+// result: BsdfEvaluate's RGB, then BsdfPdf.
+__extern_cpp export void LotusProbeStandardEvaluate(float* material,
+    float* tables, float* wo, float* wi, int stored, float* result) {
+  const float3 o = Load3(wo);
+  const BsdfClosure closure = ProbeStandard(material, tables, o, stored);
+  Store3(SpectrumToRgb(BsdfEvaluate(closure, o, Load3(wi))), result);
+  result[3] = BsdfPdf(closure, o, Load3(wi));
+}
+
+// result: as LotusProbeSample's. Returns 1 on success.
+__extern_cpp export int LotusProbeStandardSample(float* material,
+    float* tables, float* wo, float* u, float* result) {
+  BsdfSampleResult sample;
+  const bool success = BsdfSample(
+      ProbeStandard(material, tables, Load3(wo), 0), Load3(wo), Load3(u),
+      sample);
+  Store3(sample.wi, result);
+  Store3(SpectrumToRgb(sample.weight), result + 3);
+  result[6] = sample.pdf;
+  result[7] = sample.delta ? 1.0 : 0.0;
+  result[8] = sample.transmitted ? 1.0 : 0.0;
+  return success ? 1 : 0;
+}
+
+// result: the emission factor's RGB at the cosine mu.
+__extern_cpp export void LotusProbeStandardEmission(float coat,
+    float* coat_color, float coat_ior, float mu, float* result) {
+  Store3(SpectrumToRgb(StandardSurfaceEmissionFactor(coat,
+      SpectrumFromRgb(Load3(coat_color)), coat_ior, mu)), result);
 }
 
 // result: the data's size, then each table's offset and node counts.

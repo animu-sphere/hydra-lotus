@@ -101,6 +101,20 @@ int main() try {
   invalid_material = material;
   Lotus::Preview(invalid_material).emission[2] = -1.0F;
   Reject([&] { world.SetMaterial("/paint", invalid_material); });
+  const auto reject_standard = [&](auto edit) {
+    Lotus::Material invalid;
+    edit(invalid.surface.emplace<Lotus::StandardSurface>());
+    Reject([&] { world.SetMaterial("/paint", invalid); });
+  };
+  reject_standard([](auto& m) { m.specular_ior = 0.9F; });
+  reject_standard([](auto& m) { m.coat_ior = std::numeric_limits<float>::infinity(); });
+  reject_standard([](auto& m) { m.coat_affect_color = -0.1F; });
+  reject_standard([](auto& m) { m.transmission_extra_roughness = -1.1F; });
+  reject_standard([](auto& m) { m.sheen_color.value[2] = 1.1F; });
+  reject_standard([](auto& m) { m.emission.value = -0.1F; });
+  reject_standard([](auto& m) { m.emission_color.value[1] = std::numeric_limits<float>::quiet_NaN(); });
+  reject_standard([](auto& m) { m.coat_normal_texture = Lotus::TextureInput{"/map", 1}; });
+  reject_standard([](auto& m) { m.emission.texture = Lotus::TextureInput{"/map", 4}; });
   Reject([&] { world.SetMaterial("", material); });
   Reject([&] { world.BindMaterial("/missing", "/paint"); });
   Reject([&] { world.SetEnvironment({1.0F, -1.0F, 0.0F}); });
