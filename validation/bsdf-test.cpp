@@ -1090,6 +1090,43 @@ std::array<double, 3> AlbedoOf(const std::vector<float>& code,
   return {result[0], result[1], result[2]};
 }
 
+int CheckGlossyDiffuse() {
+  // For eta 1.5, F0 = .04. Quarter strength gives .01 (eta 11/9),
+  // quadruple strength gives .16 (eta 7/3). Preserve the side of incidence.
+  struct Case {
+    float eta, strength, expected, weight;
+  };
+  for (const Case c : {Case{1.5f, 0.25f, 11.f / 9, 0.4f},
+           Case{1.5f, 4, 7.f / 3, 0}, Case{1.5f, 0, 1, 0.4f},
+           Case{2.f / 3, 0.25f, 9.f / 11, 1}, Case{1.5f, 10, 3, 1}}) {
+    lotus::Program slab;
+    slab.GlossyDiffuse(kTint, c.weight, 0.8f, kTint, c.strength, 0.5f, c.eta);
+    Piece ref = Eon(kTint, 0.8f);
+    ref.program.Scale({c.weight, c.weight, c.weight});
+    if (c.expected != 1) {
+      const Piece gloss = Dielectric(c.expected, kTint, 0.5f,
+          lotus::kScatterReflect, false, true);
+      ref = c.weight == 0 ? gloss : LayerOf(gloss, ref);
+    }
+    for (float mu : {0.4f, 1.0f}) {
+      const auto wo = WoOf(mu);
+      const Vec3 wi{-0.8, 0, 0.6};
+      const auto f = EvaluateCode(slab.Code(), wo, wi);
+      const auto g = EvaluateCode(ref.program.Code(), wo, wi);
+      for (int k = 0; k < 3; ++k) {
+        if (!(std::abs(f.value[k] - g.value[k]) < 1e-5 &&
+                std::abs(f.pdf - g.pdf) < 1e-5)) {
+          std::fprintf(stderr, "glossy-diffuse: eta %g strength %g mu %g "
+              "channel %d value %g vs %g pdf %g vs %g\n", c.eta, c.strength,
+              mu, k, f.value[k], g.value[k], f.pdf, g.pdf);
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 int CheckEon() {
   // Double-precision Fujii integrals at mu = 0.6, opposite azimuths.
   constexpr double albedo[] = {0.770514236, 0.456450084, 0.173574382};
@@ -1360,7 +1397,11 @@ std::vector<Composed> ComposedGrid() {
         false, true);
     layered("fuzz-layer", text, Fuzz(kWhite, r), LayerOf(coat, Lambert(kWhite)),
         Energy::kFurnace, kLayerFurnace);
-    layered("fuzz-eon", text, Fuzz(kWhite, r), LayerOf(coat, Eon(kWhite, r)),
+    Piece slab = LayerOf(coat, Eon(kWhite, r));
+    slab.program = lotus::Program{};
+    slab.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.5f);
+    add("glossy-diffuse", text, slab, Energy::kFurnace, kLayerFurnace, false);
+    layered("fuzz-eon", text, Fuzz(kWhite, r), slab,
         Energy::kFurnace, kLayerFurnace);
   }
 
@@ -3511,6 +3552,7 @@ int main(int argc, char** argv) {
   }
   if (!composed.empty()) {
     failed += CheckEon();
+    failed += CheckGlossyDiffuse();
     failed += CheckFuzz();
   }
   if (!lobes.empty() || !standard.empty()) {
