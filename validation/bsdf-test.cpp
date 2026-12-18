@@ -948,6 +948,14 @@ Piece Sheen(Rgb color, float roughness, Normal n = lotus::kShadingNormal) {
   return p;
 }
 
+Piece Eon(Rgb color, float roughness) {
+  Piece p;
+  p.program.Eon(color, roughness);
+  p.lobes.push_back({lotus::kOpLambert, 1.0, 1.0, 0, false, false,
+      ToVec(lotus::kShadingNormal)});
+  return p;
+}
+
 Piece Fuzz(Rgb color, float roughness) {
   Piece p;
   p.program.Fuzz(color, roughness);
@@ -1080,6 +1088,29 @@ std::array<double, 3> AlbedoOf(const std::vector<float>& code,
   LotusProbeComposedAlbedo(const_cast<float*>(code.data()), AlbedoData(),
       wo.data(), result.data());
   return {result[0], result[1], result[2]};
+}
+
+int CheckEon() {
+  // Double-precision Fujii integrals at mu = 0.6, opposite azimuths.
+  constexpr double albedo[] = {0.770514236, 0.456450084, 0.173574382};
+  constexpr double value[] = {0.060623888, 0.033308824, 0.011681265};
+  const auto code = Eon(kTint, 1.0f).program.Code();
+  const auto wo = WoOf(0.6f);
+  const auto e = AlbedoOf(code, wo);
+  const Vec3 wi{-0.8, 0, 0.6};
+  const auto f = EvaluateCode(code, wo, wi);
+  const auto flat = EvaluateCode(Eon(kTint, 0.0f).program.Code(), wo, wi);
+  const auto ref = EvaluateCode(Lambert(kTint).program.Code(), wo, wi);
+  for (int k = 0; k < 3; ++k) {
+    if (!(std::abs(e[k] - albedo[k]) < 1e-6 &&
+            std::abs(f.value[k] - value[k]) < 1e-6 &&
+            flat.value[k] == ref.value[k] && flat.pdf == ref.pdf)) {
+      std::fprintf(stderr, "eon: channel %d albedo %g value %g flat %g Lambert %g\n",
+          k, e[k], f.value[k], flat.value[k], ref.value[k]);
+      return 1;
+    }
+  }
+  return 0;
 }
 
 // Reference values from the Zeltner fit evaluated in double precision.
@@ -1318,13 +1349,18 @@ std::vector<Composed> ComposedGrid() {
     }
   }
 
-  // OpenPBR outer layer. The fitted LTC depends on the outgoing angle.
+  // OpenPBR diffuse base and outer layer. Only the LTC depends on
+  // outgoing angle in a non-reciprocal way.
   for (float r : {0.3f, 0.6f, 1.0f}) {
     std::snprintf(text, sizeof(text), "roughness %.2f", r);
+    add("eon", text, Eon(kWhite, r), Energy::kFurnace, 1.0e-4, true);
+    add("eon-tint", text, Eon(kTint, r), Energy::kBound, kBoundTolerance, true);
     add("fuzz", text, Fuzz(kTint, r), Energy::kBound, kBoundTolerance, false);
     const Piece coat = Dielectric(1.5f, kWhite, 0.3f, lotus::kScatterReflect,
         false, true);
     layered("fuzz-layer", text, Fuzz(kWhite, r), LayerOf(coat, Lambert(kWhite)),
+        Energy::kFurnace, kLayerFurnace);
+    layered("fuzz-eon", text, Fuzz(kWhite, r), LayerOf(coat, Eon(kWhite, r)),
         Energy::kFurnace, kLayerFurnace);
   }
 
@@ -3473,7 +3509,10 @@ int main(int argc, char** argv) {
         "albedo - 1 %.3g, definition oracle %.3g, stored closure %.2g\n",
         targets.size() - first_standard, furnace, excess, oracle, stored);
   }
-  if (!composed.empty()) failed += CheckFuzz();
+  if (!composed.empty()) {
+    failed += CheckEon();
+    failed += CheckFuzz();
+  }
   if (!lobes.empty() || !standard.empty()) {
     failed += CheckOrenNayarZero();
     failed += CheckStandardFormulas();

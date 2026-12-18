@@ -75,8 +75,9 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    and a colour-swap control. Register it with the Hydra reader, three
    migrated fixtures and new references. The acceptance report is pending.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base. The CPU
-   probe exercises the [fuzz lobe](../design/OPENPBR.md) alone and over a
-   dielectric and diffuse base. Define the model's remaining inputs and
+   probe exercises [fuzz and EON diffuse](../design/OPENPBR.md) separately
+   and together with a reflecting dielectric between them. Define the
+   glossy base colour mapping, remaining inputs and
    coat and base composition, then connect the IR, Hydra reader, both
    integrators and fixtures. The probe alone does not establish support
    for rendering OpenPBR materials.

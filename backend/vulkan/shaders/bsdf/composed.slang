@@ -224,6 +224,11 @@ public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
   switch (lobe.type) {
   case kLambertLobe:
     return ComposedAddLambert(builder, lobe, wo);
+  case kEonLobe: {
+    Spectrum albedo = SpectrumConstant(0.0);
+    if (mu > 0.0) albedo = PrepareEon(lobe, mu);
+    return ComposedPush(builder, lobe, albedo, albedo);
+  }
   case kGgxConductorLobe: {
     // Compensated by its reflectance at normal incidence. Nothing is
     // layered over a conductor by its albedo, which no table holds: the
