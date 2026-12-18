@@ -107,6 +107,21 @@ class MaterialFixturesTest(unittest.TestCase):
             self.assertIn(f"</MaterialEmission/Looks/{name}>", text)
         self.assertIn("color3f inputs:emissiveColor = (inf, 1, 1)", text)
 
+    def test_standard_surface_rows_and_connections(self):
+        rows = fixtures.standard_surface_rows()
+        self.assertEqual([len(row) for row in rows], [6, 6, 8, 8, 5, 4])
+        looks = dict(item for row in rows for item in row)
+        self.assertEqual(len(looks), 37)
+        text = fixtures.standard_surface()
+        for name in looks:
+            self.assertEqual(text.count(f"rel material:binding = </MaterialStandardSurface/Looks/{name}>"), 1)
+        base = looks["BaseMaps"]
+        self.assertNotEqual(base["surface"]["base"], base["surface"]["base_color"])
+        self.assertEqual(looks["CoatNormal"]["nodes"]["Normal"][0], "ND_normalmap_float")
+        layered = looks["CoatedSheen"]["surface"]
+        self.assertNotEqual(layered["coat_color"], layered["sheen_color"])
+        self.assertEqual(looks["CoatAnisotropy"]["surface"], dict(coat=1, coat_anisotropy=0.8))
+
     def test_alpha_fixture_binds_its_looks(self):
         text = fixtures.alpha()
         self.assertEqual(text.count('        def Mesh "'), 25)

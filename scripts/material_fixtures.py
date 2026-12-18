@@ -1020,7 +1020,12 @@ MTLX_INPUT_TYPES = {
         "specular_IOR": "float", "specular_roughness": "float", "subsurface": "float",
         "thin_walled": "bool", "transmission": "float", "transmission_color": "color3f",
         "transmission_depth": "float", "transmission_dispersion": "float",
-        "transmission_scatter": "color3f"},
+        "transmission_scatter": "color3f", "transmission_extra_roughness": "float",
+        "diffuse_roughness": "float", "specular_color": "color3f",
+        "specular_anisotropy": "float", "coat_anisotropy": "float",
+        "coat_color": "color3f", "coat_IOR": "float", "coat_normal": "float3",
+        "coat_affect_color": "float", "coat_affect_roughness": "float",
+        "sheen_color": "color3f", "sheen_roughness": "float", "thin_film_thickness": "float"},
     "ND_gltf_pbr_surfaceshader": {
         "alpha": "float", "alpha_cutoff": "float", "alpha_mode": "int",
         "anisotropy_strength": "float", "base_color": "color3f", "clearcoat": "float",
@@ -1630,24 +1635,26 @@ GLTF_EXTENSION_WRAPPED = {"SpecularMap", "CoatOverBumps", "CoatNormal", "SheenMa
 
 
 def gltf_pbr():
-    return gltf_grid("MaterialGltf", "SetMaterialGltf", GLTF_LOOKS, GLTF_SPHERES,
+    return material_grid("MaterialGltf", "SetMaterialGltf", GLTF_LOOKS, GLTF_SPHERES,
                      GLTF_WRAPPED)
 
 
 def gltf_extensions():
-    return gltf_grid("MaterialGltfExtensions", "SetMaterialGltfExtensions",
+    return material_grid("MaterialGltfExtensions", "SetMaterialGltfExtensions",
                      GLTF_EXTENSION_LOOKS, GLTF_EXTENSION_SPHERES, GLTF_EXTENSION_WRAPPED)
 
 
-def gltf_grid(root, mirror, materials, spheres, wrapped):
+def material_grid(root, mirror, materials, spheres, wrapped, *,
+                  positions=None, diameter=0.7):
     unit_st = primvar("st", UNIT)
-    sphere_scale, card_scale = (0.35, 0.35, 0.35), (0.7, 0.7, 0.7)
+    sphere_scale, card_scale = (diameter / 2,) * 3, (diameter,) * 3
     smooth = normal_attribute("normals", sphere(COARSE_SEGMENTS, COARSE_RINGS)[0])
     lines = header(root, mirror, sphere_class() + CARD_CLASS)
     lines += mtlx_looks(root, materials)
     lines += ["", '    def Scope "Objects"', "    {"]
     for index, (name, _) in enumerate(materials):
-        x, y = CARD_COLUMNS[index % 5], CARD_ROWS[index // 5]
+        x, y = (positions[index] if positions is not None else
+                (CARD_COLUMNS[index % 5], CARD_ROWS[index // 5]))
         if name in wrapped:
             extra = smooth + primvar("st", latlong((4, 2)))
         else:
@@ -1670,6 +1677,61 @@ def gltf_grid(root, mirror, materials, spheres, wrapped):
             lines.append("")
     lines += ["    }", "}", ""]
     return "\n".join(lines)
+
+
+def standard_surface_rows():
+    """STANDARD_SURFACE §7.4. Keep comparisons within a row at the same height."""
+    metal = dict(base_color=(0.95, 0.64, 0.54), metalness=1)
+    rough = dict(base_color=TEAL, specular_roughness=0.65)
+    coat = dict(rough, coat=1)
+    sheen = dict(base_color=(0.04, 0.04, 0.04), sheen=1)
+    emitter = dict(base=0, emission=2, emission_color=WARM, coat=1)
+    glass = dict(transmission=1, specular_roughness=0)
+    return [
+        [(name, mtlx(dict(base_color=TEAL, diffuse_roughness=r)))
+         for name, r in (("Diffuse", 0), ("DiffuseHalf", 0.5), ("DiffuseRough", 1))] + [
+            ("BaseMaps", mtlx(dict(base=output("Weight", OUT), **PALETTE_LOOKUP),
+                              Weight=image("float", "ramp.png"), Image=SRGB_PALETTE)),
+            ("Metal", mtlx(metal)),
+            ("TintedEdge", mtlx(dict(metal, specular_color=TEAL)))],
+        [(name, mtlx(dict(base_color=TEAL, **inputs))) for name, inputs in (
+            ("SpecOff", dict(specular=0)), ("SpecHalf", dict(specular=0.5)),
+            ("SpecFull", dict(specular=1)), ("Saturated", dict(specular_color=(1, 0, 0))),
+            ("Matched", dict(specular_IOR=1)), ("Dense", dict(specular_IOR=2.4)))],
+        [("HalfCoat", mtlx(dict(rough, coat=0.5))), ("FullCoat", mtlx(coat)),
+         ("HalfMetalCoat", mtlx(dict(metal, coat=0.5))),
+         ("FullMetalCoat", mtlx(dict(metal, coat=1))),
+         ("TintedCoat", mtlx(dict(coat, coat_color=WARM))),
+         ("DenseCoat", mtlx(dict(coat, coat_IOR=1.8))),
+         ("CoatNormal", mtlx(dict(coat, coat_normal=output("Normal", OUT)),
+                             Normal=("ND_normalmap_float", {"in": output("Bumps", OUT)}),
+                             Bumps=image("vector3", "tilts.png"))),
+         ("CoatEffects", mtlx(dict(coat, coat_affect_color=1, coat_affect_roughness=1)))],
+        [(prefix + suffix, mtlx(dict(sheen, sheen_color=color, sheen_roughness=r)))
+         for prefix, color in (("White", (1, 1, 1)), ("Warm", WARM))
+         for suffix, r in (("Smooth", 0), ("Half", 0.5), ("Rough", 1))] + [
+            ("NoReflection", mtlx(dict(sheen, sheen_roughness=0.5, specular=0))),
+            ("CoatedSheen", mtlx(dict(sheen, sheen_color=WARM, coat=1, coat_color=TEAL)))],
+        [("ClearEmitter", mtlx(emitter)), ("TintedEmitter", mtlx(dict(emitter, coat_color=TEAL))),
+         ("TransmissionMap", mtlx(dict(glass, transmission=output("Weight", OUT), thin_walled=True),
+                                  Weight=image("float", "ramp.png"))),
+         ("RoughGlass", mtlx(dict(glass, transmission_extra_roughness=0.3))),
+         ("NoSpecular", mtlx(dict(glass, specular=0)))],
+        [("Subsurface", mtlx(dict(subsurface=1))), ("Film", mtlx(dict(thin_film_thickness=500))),
+         ("Anisotropy", mtlx(dict(specular_anisotropy=0.8))),
+         ("CoatAnisotropy", mtlx(dict(coat=1, coat_anisotropy=0.8)))],
+    ]
+
+
+def standard_surface():
+    rows = standard_surface_rows()
+    materials = [item for row in rows for item in row]
+    positions = [((x - (len(row) - 1) / 2) * 0.5, (2.5 - y) * 0.64)
+                 for y, row in enumerate(rows) for x in range(len(row))]
+    cards = {"BaseMaps", "TransmissionMap", "CoatedSheen"}
+    spheres = {name for name, _ in materials} - cards
+    return material_grid("MaterialStandardSurface", "SetMaterialStandardSurface",
+                         materials, spheres, {"CoatNormal"}, positions=positions, diameter=0.44)
 
 
 TRANSMISSION_LOOKS = [
@@ -2024,6 +2086,7 @@ FIXTURES = {
     "material-emission-v1.usda": emission,
     "material-alpha-v1.usda": alpha,
     "material-mtlx-v1.usda": materialx,
+    "material-standard-surface-v1.usda": standard_surface,
     "material-graphs-v1.usda": graphs,
     "material-gltf-v1.usda": gltf_pbr,
     "material-gltf-extensions-v1.usda": gltf_extensions,

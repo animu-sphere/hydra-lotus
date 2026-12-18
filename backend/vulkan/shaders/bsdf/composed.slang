@@ -253,6 +253,11 @@ public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
     }
     return ComposedAddSchlick(builder, lobe, wo, e1, share);
   }
+  case kFuzzLobe: {
+    // Fuzz colour tints only reflected light. Attenuation is achromatic.
+    const float e = mu > 0.0 ? FuzzAlbedo(mu, lobe.alpha) : 0.0;
+    return ComposedPush(builder, lobe, SpectrumConstant(e), lobe.color * e);
+  }
   case kSheenLobe:
     return ComposedAddSheen(builder, lobe, wo,
         mu > 0.0 ? AlbedoSheen(tables, mu, lobe.alpha) : 0.0);

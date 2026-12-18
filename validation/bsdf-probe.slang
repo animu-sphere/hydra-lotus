@@ -76,6 +76,7 @@ static const int kOpLayer = 5;       // pops base, then top
 static const int kOpScale = 6;       // rgb: the range on top
 static const int kOpAttenuate = 7;   // transmittance rgb, normal xyz, eta: the range on top
 static const int kOpAdd = 8;         // pops two ranges
+static const int kOpFuzz = 14;       // colour rgb, roughness, normal xyz
 static const int kOpSheen = 9;       // colour rgb, roughness, normal xyz
 static const int kOpTransmit = 10;   // kOpSchlick's operands: the lobe mirrored
 static const int kOpLayerScalar = 11;  // pops base, then top
@@ -128,6 +129,12 @@ ComposedBuilder ProbeBuilder(float* program, float* table_data, float3 wo) {
       const uint k = ComposedAdd(closure, lobe, wo, tables);
       stack[depth++] = uint2(k, k + 1);
       at += 12;
+    } else if (op == kOpFuzz) {
+      const uint k = ComposedAdd(closure, MakeFuzzLobe(
+          SpectrumFromRgb(Load3(program + at + 1)), program[at + 4],
+          Load3(program + at + 5)), wo, tables);
+      stack[depth++] = uint2(k, k + 1);
+      at += 8;
     } else if (op == kOpSheen) {
       const uint k = ComposedAdd(closure, MakeSheenLobe(
           SpectrumFromRgb(Load3(program + at + 1)), program[at + 4],
