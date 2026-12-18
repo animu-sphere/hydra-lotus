@@ -26,6 +26,7 @@ public static const uint kGgxDielectricLobe = 2;
 public static const uint kSheenLobe = 3;
 public static const uint kGgxConductorLobe = 4;
 public static const uint kFuzzLobe = 5;
+public static const uint kEonLobe = 6;
 
 // The sheen's roughness floor, as MaterialX's sheen_bsdf clamps it.
 public static const float kMinSheenRoughness = 0.005;
@@ -105,6 +106,38 @@ public Lobe MakeOrenNayarLobe(Spectrum color, float roughness, float3 normal) {
   lobe.color = color;
   lobe.alpha = roughness;
   return lobe;
+}
+
+// OpenPBR energy-preserving Oren-Nayar (docs/design/OPENPBR.md).
+public Lobe MakeEonLobe(Spectrum color, float roughness, float3 normal) {
+  Lobe lobe = MakeOrenNayarLobe(color, saturate(roughness), normal);
+  if (lobe.alpha > 0.0) lobe.type = kEonLobe;
+  return lobe;
+}
+
+static const float kFujiiC1 = 0.5 - 2.0 / (3.0 * kPi);
+static const float kFujiiC2 = 2.0 / 3.0 - 28.0 / (15.0 * kPi);
+
+// Directional single-scatter deficit divided by B = roughness * A.
+// Rationalize (1 - sin^3) / mu to keep the grazing limit finite.
+float EonDeficit(float cosine) {
+  const float mu = saturate(cosine);
+  const float s = sqrt(1.0 - mu * mu);
+  const float ratio = mu * (1.0 + s * s / (1.0 + s));
+  const float g = s * (acos(mu) - s * mu + (2.0 / 3.0) * (ratio - 1.0));
+  return max(0.0, kFujiiC1 - g / kPi);
+}
+
+// Cache the outgoing part of the multiple-scatter term and return
+// the full directional albedo. Cancel B before dividing by mean loss.
+public Spectrum PrepareEon(inout Lobe lobe, float mu) {
+  const float b = lobe.alpha / (1.0 + kFujiiC1 * lobe.alpha);
+  const float loss = b * (kFujiiC1 - kFujiiC2);
+  const float3 rho = SpectrumToRgb(lobe.color);
+  const float3 ms = rho * rho * (1.0 - loss) / (1.0 - rho * loss);
+  const float d = EonDeficit(mu);
+  lobe.compensation = SpectrumFromRgb(ms * (d / (kFujiiC1 - kFujiiC2)));
+  return SpectrumFromRgb(rho + (ms - rho) * (b * d));
 }
 
 // MaterialX's conductor_bsdf: GGX reflection with the unpolarized Fresnel
@@ -409,6 +442,14 @@ public Spectrum LobeValue(Lobe lobe, float3 wo, float3 wi) {
           (wi.z / kPi * OrenNayarFactor(lobe.alpha, wo, wi));
     }
     return lobe.color * (wi.z / kPi);
+  case kEonLobe: {
+    if (!(wi.z > 0.0)) return SpectrumConstant(0.0);
+    const float s = dot(wo.xy, wi.xy);
+    const float st = s > 0.0 ? s / max(wo.z, wi.z) : s;
+    const float a = 1.0 / (1.0 + kFujiiC1 * lobe.alpha);
+    return (lobe.color * (1.0 + lobe.alpha * st) +
+        lobe.compensation * (lobe.alpha * EonDeficit(wi.z))) * (a * wi.z / kPi);
+  }
   case kGgxConductorLobe: {
     if (!(wi.z > 0.0)) {
       return SpectrumConstant(0.0);
@@ -476,6 +517,7 @@ public float LobePdf(Lobe lobe, float3 wo, float3 wi) {
   }
   switch (lobe.type) {
   case kLambertLobe:
+  case kEonLobe:
     return wi.z > 0.0 ? wi.z / kPi : 0.0;
   case kGgxConductorLobe:
     return wi.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wi), lobe.alpha)
@@ -583,6 +625,7 @@ public bool LobeSample(Lobe lobe, float3 wo, float3 u,
   }
   switch (lobe.type) {
   case kLambertLobe:
+  case kEonLobe:
     sample.wi = SampleCosineHemisphere(u.xy);
     return sample.wi.z > 0.0;
   case kGgxConductorLobe: {

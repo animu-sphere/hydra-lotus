@@ -95,6 +95,7 @@ enum Op : int {
   kOpOrenNayar = 12,
   kOpConductor = 13,
   kOpFuzz = 14,
+  kOpEon = 15,
 };
 
 constexpr int kScatterReflect = 1;
@@ -125,6 +126,10 @@ struct Program {
       Normal n = kShadingNormal) {
     Push(kOpTransmit, {f0[0], f0[1], f0[2], f90[0], f90[1], f90[2], alpha,
         n[0], n[1], n[2], compensate ? 1.0f : 0.0f});
+    return *this;
+  }
+  Program& Eon(Rgb color, float roughness, Normal n = kShadingNormal) {
+    Push(kOpEon, {color[0], color[1], color[2], roughness, n[0], n[1], n[2]});
     return *this;
   }
   Program& Fuzz(Rgb color, float roughness, Normal n = kShadingNormal) {
