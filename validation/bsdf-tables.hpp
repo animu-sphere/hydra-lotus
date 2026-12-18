@@ -109,6 +109,14 @@ using Rgb = std::array<float, 3>;
 using Normal = std::array<float, 3>;
 constexpr Normal kShadingNormal{0.0f, 0.0f, 1.0f};
 
+struct ProbeCoat {
+  float weight = 0;
+  Rgb color{1, 1, 1};
+  float roughness = 0;
+  float ior = 1.5f;
+  Normal normal = kShadingNormal;
+};
+
 struct Program {
   std::vector<float> code;
 
@@ -130,11 +138,13 @@ struct Program {
     return *this;
   }
   Program& GlossyDiffuse(Rgb base, float weight, float diffuse_roughness,
-      Rgb specular, float specular_weight, float roughness, float eta,
-      Normal n = kShadingNormal) {
+      Rgb specular, float specular_weight, float roughness, float ior,
+      Normal n = kShadingNormal, ProbeCoat coat = {}, float ambient = 1) {
     Push(kOpGlossyDiffuse, {base[0], base[1], base[2], weight, diffuse_roughness,
-        specular[0], specular[1], specular[2], specular_weight, roughness, eta,
-        n[0], n[1], n[2]});
+        specular[0], specular[1], specular[2], specular_weight, roughness, ior,
+        n[0], n[1], n[2], coat.weight, coat.color[0], coat.color[1],
+        coat.color[2], coat.roughness, coat.ior, coat.normal[0], coat.normal[1],
+        coat.normal[2], ambient});
     return *this;
   }
   Program& Eon(Rgb color, float roughness, Normal n = kShadingNormal) {
