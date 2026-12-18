@@ -3,13 +3,12 @@ status: proposed
 owner: hydra-lotus
 ---
 
-# OpenPBR fuzz and diffuse reflection
+# OpenPBR fuzz and glossy-diffuse reflection
 
 This first part of [LOTUS-MATERIALX-08](MATERIALX_SHADING_MODELS.md#phase-c--openpbr)
-defines the outer layer and rough diffuse reflector for MaterialX's
-OpenPBR Surface 1.1.1 node. The CPU probe places a reflecting dielectric
-over Lambert or rough diffuse. The coat and glossy base still need a
-composition contract.
+defines the outer layer and opaque dielectric base for MaterialX's
+OpenPBR Surface 1.1.1 node. The CPU probe can place fuzz directly over
+this base. The separate coat still needs a composition contract.
 
 ## Directional response
 
@@ -54,8 +53,7 @@ Use energy-preserving Oren–Nayar (EON) from the
 [OpenPBR Surface glossy-diffuse model](https://academysoftwarefoundation.github.io/OpenPBR/).
 The inputs are the underlying RGB reflectance ρ in [0, 1] and
 `base_diffuse_roughness` r in [0, 1]. Apply `base_weight` outside
-the lobe. Mapping `base_color` to ρ under gloss remains part of the
-glossy base design. Standard Surface keeps its qualitative Oren–Nayar.
+the lobe. Standard Surface keeps its qualitative Oren–Nayar.
 
 For Fujii's single-scatter term let E and M denote its directional and
 average albedo at unit reflectance. Define the multiple-scatter colour
@@ -67,4 +65,32 @@ division. At r = 0 use Lambert directly. Both use cosine sampling.
 
 The CPU probe checks reciprocity, sampling, the Lambert limit and a
 tinted reference at opposite azimuths. White furnace cases cover the
-bare lobe and fuzz over a reflecting dielectric over EON.
+bare lobe, the glossy-diffuse slab and fuzz over that slab.
+
+## Glossy-diffuse slab
+
+Use the [OpenPBR non-reciprocal approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/glossy-diffuse).
+Set ρ directly to `base_color`. For compensated GGX dielectric reflection
+G with untinted directional albedo A, the slab returns
+
+```text
+specular_color G + (1 − A(wo)) base_weight EON(ρ, r)
+```
+
+The tint affects only reflection at the interface. Square
+`specular_roughness` to obtain GGX alpha, using the existing smooth
+limit. Skip the diffuse lobe at zero base weight.
+
+For positive relative IOR η (base divided by surrounding medium),
+use the [dielectric base modulation](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/dielectricbase)
+e = √specular_weight (η − 1) / (η + 1). Use (1 + e) / (1 − e)
+as the new ratio for both reflection and albedo. Clamp e to ±0.5
+to keep the ratio within [1/3, 3], the outer limits of the Lotus
+dielectric table. Non-unit contrasts below 1.01 use the nearest table
+edge for rough albedo. At exact index match, including zero specular
+weight, omit the interface entirely.
+
+The CPU probe compares values and PDFs against separately assembled
+lobes for reduced, boosted and capped reflectance, both sides of the
+interface and zero weights. The host must still supply the relative
+IOR and common base normal when the coat and material inputs are wired.
