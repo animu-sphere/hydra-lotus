@@ -767,6 +767,30 @@ std::string SceneUploadFailure(Lotus::OffscreenRenderer& renderer,
   world.SetMaterial("/textured", standard);
   if (auto failure = apply("Standard Surface readback"); !failure.empty())
     return failure;
+  Lotus::Material open;
+  auto& pbr = open.surface.emplace<Lotus::OpenPbr>();
+  pbr.base_color = {0.1F, 0.2F, 0.3F};
+  pbr.base_weight = 0.4F;
+  pbr.specular_color = {0.2F, 0.3F, 0.4F};
+  pbr.specular_weight = 1.2F;
+  pbr.transmission_color = {0.3F, 0.4F, 0.5F};
+  pbr.transmission_weight = 0.6F;
+  pbr.fuzz_color = {0.4F, 0.5F, 0.6F};
+  pbr.fuzz_weight = 0.7F;
+  pbr.coat_color = {0.5F, 0.6F, 0.7F};
+  pbr.coat_weight = 0.8F;
+  pbr.base_diffuse_roughness = 0.15F;
+  pbr.base_metalness = 0.25F;
+  pbr.specular_roughness = 0.35F;
+  pbr.specular_ior = 1.45F;
+  pbr.fuzz_roughness = 0.55F;
+  pbr.coat_roughness = 0.65F;
+  pbr.coat_ior = 1.75F;
+  pbr.coat_darkening = 0.85F;
+  pbr.transmission_depth = 2.5F;
+  world.SetMaterial("/textured", open);
+  if (auto failure = apply("OpenPBR readback"); !failure.empty())
+    return failure;
   world.SetMaterial("/textured", textured);
   world.RemoveTexture("/radiance");
   if (auto failure = apply("texture removal"); !failure.empty())
@@ -1688,6 +1712,20 @@ struct FurnacePlane {
 
 std::string FurnaceFailure(PathScenes& scenes, const char* model,
     const std::vector<FurnacePlane>& planes, double table_error);
+
+std::string OpenPbrFurnaceFailure(PathScenes& scenes) {
+  Lotus::OpenPbr white;
+  white.base_color = {1, 1, 1};
+  white.base_diffuse_roughness = 0.8F;
+  white.specular_roughness = 0.45F;
+  std::vector<FurnacePlane> planes{{"EON", white}};
+  white.base_metalness = 0.4F;
+  white.coat_weight = 0.6F;
+  white.coat_roughness = 0.2F;
+  white.fuzz_weight = 0.7F;
+  planes.push_back({"fuzz over coated metal mixture", white});
+  return FurnaceFailure(scenes, "OpenPBR", planes, 0.02);
+}
 
 std::string StandardFurnaceFailure(PathScenes& scenes) {
   Lotus::StandardSurface white;
@@ -5495,6 +5533,48 @@ std::string StandardEmissionChecks(PathScenes& scenes) {
   return scenes.ExpectMean("coated emitter on diffuse plane", 64, expected);
 }
 
+// Two concentric boxes. At normal incidence the ray spends one scene
+// unit in each medium, half of the outer distance on either side.
+std::string OpenPbrGlassFailure(PathScenes& scenes) {
+  auto& world = scenes.World();
+  world.SetCamera(OrthographicCamera());
+  world.SetEnvironment({1, 1, 1});
+  Lotus::MeshInstance placed;
+  placed.world_from_object = Translation(0, 0, -3);
+  Lotus::Material glass;
+  auto& m = glass.surface.emplace<Lotus::OpenPbr>();
+  m.specular_ior = 1;
+  m.specular_roughness = 0;
+  m.transmission_weight = 1;
+  m.transmission_depth = 1;
+  m.transmission_color = {0.25F, 1, 1};
+  world.SetMesh("/outer", Box(4, 4, 1), placed);
+  Paint(world, "/outer", glass);
+  m.transmission_color = {1, 0.5F, 1};
+  world.SetMesh("/inner", Box(3, 3, 0.5F), placed);
+  Paint(world, "/inner", glass);
+  for (auto integrator : {Lotus::Integrator::Reference, Lotus::Integrator::Wavefront}) {
+    scenes.SetIntegrator(integrator);
+    if (auto failure = scenes.ExpectMean("OpenPBR nested glass", 32, {0.25, 0.5, 1});
+        !failure.empty()) return failure;
+  }
+  // A non-occluding analytic emitter halfway through the inner box
+  // contributes after half a unit in each medium, in addition to the sky.
+  Lotus::Light rect;
+  rect.shape = Lotus::LightShape::Rect;
+  rect.world_from_light = Lotus::Multiply(placed.world_from_object, RotationX(180));
+  rect.width = rect.height = 4;
+  rect.radiance = {1, 1, 1};
+  world.SetLight("/inside", rect);
+  for (auto integrator : {Lotus::Integrator::Reference, Lotus::Integrator::Wavefront}) {
+    scenes.SetIntegrator(integrator);
+    if (auto failure = scenes.ExpectMean("OpenPBR interior light", 32,
+            {0.75, 0.5 + std::sqrt(0.5), 2});
+        !failure.empty()) return failure;
+  }
+  return {};
+}
+
 // The analytic transmission checks under the scenes' integrator and light
 // sampling. Orthographic views down -Z give every pixel one view angle.
 // Slabs and walls, tilted about X, stand before a large emitter of radiance
@@ -6167,6 +6247,17 @@ int main(int argc, char** argv) {
         furnace_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
         return failure;
       });
+      run("renderer.path.openpbr_furnace", [&](PathScenes& furnace_scenes) {
+        std::string failure = OpenPbrFurnaceFailure(furnace_scenes);
+        furnace_scenes.SetIntegrator(Lotus::Integrator::Reference);
+        furnace_scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
+        return failure;
+      });
+      run("renderer.path.openpbr_glass", [&](PathScenes& glass_scenes) {
+        std::string failure = OpenPbrGlassFailure(glass_scenes);
+        glass_scenes.SetIntegrator(Lotus::Integrator::Reference);
+        return failure;
+      });
       run("renderer.path.standard_surface_furnace", [&](PathScenes& furnace_scenes) {
         std::string failure = StandardFurnaceFailure(furnace_scenes);
         furnace_scenes.SetIntegrator(Lotus::Integrator::Reference);
@@ -6221,6 +6312,8 @@ int main(int argc, char** argv) {
       checks.push_back({"renderer.path.analytic_lights", "skip", ray_query.detail});
       checks.push_back({"renderer.path.environment", "skip", ray_query.detail});
       checks.push_back({"renderer.path.gltf_furnace", "skip", ray_query.detail});
+      checks.push_back({"renderer.path.openpbr_furnace", "skip", ray_query.detail});
+      checks.push_back({"renderer.path.openpbr_glass", "skip", ray_query.detail});
       checks.push_back({"renderer.path.standard_surface_furnace", "skip", ray_query.detail});
       checks.push_back({"renderer.material.standard_surface_emission", "skip", ray_query.detail});
       checks.push_back({"renderer.material.fixtures", "skip", ray_query.detail});
@@ -6243,6 +6336,8 @@ int main(int argc, char** argv) {
     checks.push_back({"renderer.path.analytic_lights", Status(setup_status), setup_error});
     checks.push_back({"renderer.path.environment", Status(setup_status), setup_error});
     checks.push_back({"renderer.path.gltf_furnace", Status(setup_status), setup_error});
+    checks.push_back({"renderer.path.openpbr_furnace", Status(setup_status), setup_error});
+    checks.push_back({"renderer.path.openpbr_glass", Status(setup_status), setup_error});
     checks.push_back({"renderer.path.standard_surface_furnace", Status(setup_status), setup_error});
     checks.push_back({"renderer.material.standard_surface_emission", Status(setup_status), setup_error});
     checks.push_back({"renderer.material.fixtures", Status(setup_status), setup_error});

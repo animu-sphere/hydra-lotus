@@ -33,8 +33,7 @@ import common.spectrum;
 #define LOTUS_MAX_LOBES 6
 #endif
 public static const uint kMaxLobes = LOTUS_MAX_LOBES;
-// A layer's attenuation, which the scene passes leave out until a model
-// builds it (docs/design/STANDARD_SURFACE.md section 6.6).
+// The OpenPBR coat uses angular attenuation in both scene and probe builds.
 #ifndef LOTUS_COMPOSED_FULL
 #define LOTUS_COMPOSED_FULL 0
 #endif

@@ -21,6 +21,7 @@ set(_scene_modules
   bsdf/composed.slang
   bsdf/gltf_pbr.slang
   bsdf/lobes.slang
+  bsdf/openpbr.slang
   bsdf/preview.slang
   bsdf/standard_surface.slang
   common/path_state.slang
@@ -36,6 +37,7 @@ set(_scene_modules
 # slangc from upgrading the profile implicitly, which it warns about. The
 # SPIR-V still declares only the capabilities the shader uses.
 set(_ray_query_options
+  -DLOTUS_OPENPBR=1 -DLOTUS_COMPOSED_FULL=1
   -profile spirv_1_4 -capability spvRayQueryKHR
   -capability spvShaderNonUniformEXT -capability sm_5_0)
 
