@@ -1144,6 +1144,51 @@ double InternalCoatAverage(double eta) {
   return result;
 }
 
+int CheckOpenPbrAbsorption() {
+  constexpr Rgb color{0.f, 0.25f, 1.f};
+  for (float depth : {0.f, 2.f}) {
+    lotus::Program slab;
+    slab.GlossyDiffuse(kWhite, 1, 0, kWhite, 1, 0, 1,
+        lotus::kShadingNormal, {}, 1, 0, 1, color, depth);
+    const Sample pass = DrawCode(slab.Code(), WoOf(1), {0.2f, 0.3f, 0.4f});
+    if (!pass.success || !pass.transmitted || !pass.delta) {
+      std::fprintf(stderr, "OpenPBR matched glass did not transmit\n");
+      return 1;
+    }
+    for (int k = 0; k < 3; ++k) {
+      if (!(std::abs(pass.weight[k] - (depth > 0 ? 1 : color[k])) < 1e-6)) {
+        std::fprintf(stderr, "OpenPBR surface tint depth %g channel %d\n", depth, k);
+        return 1;
+      }
+    }
+    float current[]{1, 1, 1, 0};
+    float interior[]{color[0], color[1], color[2], depth};
+    const auto segment = [&](bool entering, bool transmitted, float distance,
+                             Rgb expected) {
+      Rgb result{};
+      LotusProbeOpenPbrSegment(current, interior, entering, transmitted,
+          distance, result.data());
+      for (int k = 0; k < 3; ++k) {
+        const float target = depth > 0 ? expected[k] : 1.f;
+        if (!(std::abs(result[k] - target) < 1e-6)) {
+          std::fprintf(stderr, "OpenPBR depth %g distance %g channel %d: "
+              "%g vs %g\n", depth, distance, k, result[k], target);
+          return false;
+        }
+      }
+      return true;
+    };
+    // Entry, internal reflection, exit and exterior reflection.
+    if (!segment(true, pass.transmitted, 0, kWhite) ||
+        !segment(false, false, 1, {0, 0.5f, 1}) ||
+        !segment(false, false, 2, color) ||
+        !segment(false, false, 4, {0, 0.0625f, 1}) ||
+        !segment(false, pass.transmitted, 2, kWhite) ||
+        !segment(true, false, 2, kWhite)) return 1;
+  }
+  return 0;
+}
+
 int CheckOpenPbrTransmission() {
   for (float t : {0.4f, 1.f}) {
     for (float m : {0.f, 0.3f, 1.f}) {
@@ -3838,6 +3883,7 @@ int main(int argc, char** argv) {
   if (!composed.empty()) {
     failed += CheckEon();
     failed += CheckGlossyDiffuse();
+    failed += CheckOpenPbrAbsorption();
     failed += CheckOpenPbrTransmission();
     failed += CheckOpenPbrMetal();
     failed += CheckOpenPbrCoat();
