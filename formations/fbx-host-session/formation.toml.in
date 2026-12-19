@@ -1,0 +1,22 @@
+schema = "openstrata.formation/v1alpha1"
+
+[formation]
+name = "lotus-fbx-host-session"
+
+# OpenUSD 26.08, Windows x86_64, cy2026 lookdev (OpenGL host).
+[runtime]
+artifact = "sha256:b982656c07dd9147973e3c7197d9b050ee48dd1ac291988f7e6025c76c4a785b"
+
+[[components]]
+id = "usd-fbx"
+kind = "plugin"
+artifact = "sha256:082f01b50d42a5fc24ce9fe353f4b4b7fd4f900dae336e381e47f842d1351555"
+
+[[components]]
+id = "lotus"
+kind = "renderer"
+artifact = "@LOTUS_ARTIFACT@"
+
+[command]
+program = "testusdview"
+args = ["triangle.fbx", "--defaultsettings", "--renderer", "Lotus", "--testScript", "fbx_check.py"]
