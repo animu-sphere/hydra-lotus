@@ -17,12 +17,31 @@ public float OpenPbrSpecularEta(float eta, float weight) {
   return (1.0 + e) / (1.0 - e);
 }
 
-// Append to an existing builder so outer layers can precede the slab.
+public struct OpenPbrCoat {
+  public float weight;
+  public Spectrum color;
+  public float roughness;
+  public float ior;
+  public float3 normal;
+}
+
+// All indices are absolute. Append after any outer fuzz lobe.
 public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
     inout ComposedBuilder builder, Spectrum base_color, float base_weight,
     float diffuse_roughness, Spectrum specular_color, float specular_weight,
-    float specular_roughness, float relative_ior, float3 normal, float3 wo,
+    float specular_roughness, float ior, float3 normal, OpenPbrCoat coat,
+    float ambient_ior, float3 wo,
     T tables) {
+  const uint top = builder.closure.count;
+  float relative_ior = ior / ambient_ior;
+  if (coat.weight > 0.0) {
+    relative_ior = lerp(relative_ior, ior / coat.ior, coat.weight);
+    if (coat.ior != ambient_ior) {
+      ComposedAdd(builder, MakeGgxDielectricLobe(coat.ior / ambient_ior,
+          SpectrumConstant(1.0), coat.roughness * coat.roughness,
+          kScatterReflect, false, coat.normal, true), wo, tables);
+    }
+  }
   const uint begin = builder.closure.count;
   const float eta = OpenPbrSpecularEta(relative_ior, specular_weight);
   if (eta != 1.0) {
@@ -37,5 +56,13 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
     if (base > begin) {
       ComposedLayer(builder, begin, base, base + 1, wo);
     }
+  }
+  if (coat.weight > 0.0) {
+    // Only the covered fraction sees absorption and interface loss.
+    const Spectrum through = SpectrumSaturate(SpectrumConstant(1.0) -
+        ComposedAlbedo(builder, top, begin, wo));
+    ComposedScale(builder, begin, builder.closure.count,
+        SpectrumConstant(1.0 - coat.weight) + coat.weight * coat.color * through);
+    ComposedScale(builder, top, begin, SpectrumConstant(coat.weight));
   }
 }

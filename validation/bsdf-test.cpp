@@ -1127,6 +1127,67 @@ int CheckGlossyDiffuse() {
   return 0;
 }
 
+int CheckOpenPbrCoat() {
+  // Compare the compact closure with an explicit mix of bare and coated
+  // slabs. Both branches use the same coverage-averaged base IOR.
+  struct Case {
+    float weight, ambient, coat, expected_eta;
+  };
+  for (const Case c : {Case{0, 1, 2, 1.5f}, Case{0.5f, 1, 2, 1.125f},
+           Case{1, 1, 1.5f, 1}, Case{1, 1, 2, 0.75f},
+           Case{0.5f, 1.25f, 1.25f, 1.2f}, Case{0.5f, 1.25f, 1.5f, 1.1f}}) {
+    const Normal n = Tilted(12);
+    lotus::Program slab;
+    slab.GlossyDiffuse(kTint, 1, 0.8f, kWhite, 1, 0.5f, 1.5f,
+        lotus::kShadingNormal, {c.weight, kTint, 0.35f, c.coat, n}, c.ambient);
+    Piece bare = Eon(kTint, 0.8f);
+    if (c.expected_eta != 1) {
+      bare = LayerOf(Dielectric(c.expected_eta, kWhite, 0.5f,
+          lotus::kScatterReflect, false, true), bare);
+    }
+    Piece coated = bare;
+    coated.program.Scale(kTint);
+    Piece top;
+    if (c.coat != c.ambient) {
+      top = Dielectric(c.coat / c.ambient, kWhite, 0.35f,
+          lotus::kScatterReflect, false, true, n);
+      coated = LayerOf(top, coated);
+    }
+    const auto ref = Mix(bare, coated, c.weight).program.Code();
+    for (float mu : {0.4f, 1.0f}) {
+      const auto wo = WoOf(mu);
+      const Vec3 wi{-0.8, 0, 0.6};
+      const auto f = EvaluateCode(slab.Code(), wo, wi);
+      const auto g = EvaluateCode(ref, wo, wi);
+      // The selection floor applies per lobe. Combine the two base
+      // contributions before computing the reference sampling density.
+      const float a = c.coat == c.ambient ? 0.0f :
+          float(AlbedoOf(top.program.Code(), wo)[0]);
+      Rgb scale{};
+      for (int k = 0; k < 3; ++k) {
+        scale[k] = 1 - c.weight + c.weight * kTint[k] * (1 - a);
+      }
+      Piece compact = bare;
+      compact.program.Scale(scale);
+      if (c.coat != c.ambient) {
+        compact = Join(compact, top);
+        compact.program.Scale({c.weight, c.weight, c.weight}).Add();
+      }
+      const auto pdf = EvaluateCode(compact.program.Code(), wo, wi).pdf;
+      for (int k = 0; k < 3; ++k) {
+        if (!(std::abs(f.value[k] - g.value[k]) < 1e-5 &&
+                std::abs(f.pdf - pdf) < 1e-5)) {
+          std::fprintf(stderr, "OpenPBR coat %g ambient %g weight %g mu %g "
+              "channel %d value %g vs %g pdf %g vs %g\n", c.coat, c.ambient,
+              c.weight, mu, k, f.value[k], g.value[k], f.pdf, pdf);
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 int CheckEon() {
   // Double-precision Fujii integrals at mu = 0.6, opposite azimuths.
   constexpr double albedo[] = {0.770514236, 0.456450084, 0.173574382};
@@ -1402,6 +1463,14 @@ std::vector<Composed> ComposedGrid() {
     slab.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.5f);
     add("glossy-diffuse", text, slab, Energy::kFurnace, kLayerFurnace, false);
     layered("fuzz-eon", text, Fuzz(kWhite, r), slab,
+        Energy::kFurnace, kLayerFurnace);
+    // Half coverage gives a base ratio of (1.8 + 1.8/1.5)/2 = 1.5.
+    Piece coated = LayerOf(Dielectric(1.5f, kWhite, r, lotus::kScatterReflect,
+        false, true), slab);
+    coated.program = lotus::Program{};
+    coated.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.8f,
+        lotus::kShadingNormal, {0.5f, kWhite, r, 1.5f});
+    layered("fuzz-coat-eon", text, Fuzz(kWhite, r), coated,
         Energy::kFurnace, kLayerFurnace);
   }
 
@@ -3553,6 +3622,7 @@ int main(int argc, char** argv) {
   if (!composed.empty()) {
     failed += CheckEon();
     failed += CheckGlossyDiffuse();
+    failed += CheckOpenPbrCoat();
     failed += CheckFuzz();
   }
   if (!lobes.empty() || !standard.empty()) {

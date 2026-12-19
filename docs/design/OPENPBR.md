@@ -3,12 +3,12 @@ status: proposed
 owner: hydra-lotus
 ---
 
-# OpenPBR fuzz and glossy-diffuse reflection
+# OpenPBR fuzz, coat and glossy-diffuse reflection
 
 This first part of [LOTUS-MATERIALX-08](MATERIALX_SHADING_MODELS.md#phase-c--openpbr)
 defines the outer layer and opaque dielectric base for MaterialX's
-OpenPBR Surface 1.1.1 node. The CPU probe can place fuzz directly over
-this base. The separate coat still needs a composition contract.
+OpenPBR Surface 1.1.1 node. The CPU probe can place fuzz over a coated
+or bare base.
 
 ## Directional response
 
@@ -92,5 +92,33 @@ weight, omit the interface entirely.
 
 The CPU probe compares values and PDFs against separately assembled
 lobes for reduced, boosted and capped reflectance, both sides of the
-interface and zero weights. The host must still supply the relative
-IOR and common base normal when the coat and material inputs are wired.
+interface and zero weights.
+
+## Coat over glossy-diffuse
+
+Use the [OpenPBR coat](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat)
+with positive absolute indices a (ambient), b (base) and c (coat).
+For coverage w in [0, 1], interpolate the base ratio as
+(1 − w) b/a + w b/c before applying specular weight. Both portions
+share this approximation, so the builder needs only one base.
+
+Let G be untinted compensated GGX reflection with ratio c/a, its own
+normal and alpha equal to squared coat roughness. For its directional
+albedo A and normal-incidence round-trip transmittance C = `coat_color`,
+use the weighted layer
+
+```text
+w G + ((1 − w) + w C (1 − A)) glossy_diffuse
+```
+
+Compute A before scaling G. At c = a omit G and retain absorption.
+Fuzz attenuates the entire result. This approximation takes C as
+constant and leaves base roughness unchanged. Angular absorption,
+internal reflection darkening and refraction through the coat remain
+open.
+
+The probe compares values with an explicit mixture of covered and
+uncovered slabs, including a tilted coat, non-air surroundings and
+index matches. The PDF reference combines the two base weights before
+applying the per-lobe selection floor. White furnace and sampling checks exercise fuzz above
+a half-covered white base with both GGX lobes active.
