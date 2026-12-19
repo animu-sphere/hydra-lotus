@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// OpenPBR Surface opaque base and coat (docs/design/OPENPBR.md).
+// OpenPBR Surface base and coat (docs/design/OPENPBR.md).
 module openpbr;
 
 #ifndef LOTUS_OPENPBR
@@ -65,11 +65,12 @@ Spectrum OpenPbrDarkening(OpenPbrCoat coat, float coat_eta, float3 wo,
 }
 
 // All indices are absolute. Append after any outer fuzz lobe.
-public void OpenPbrAddOpaque<T : IAlbedoTables>(
+public void OpenPbrAddBase<T : IAlbedoTables>(
     inout ComposedBuilder builder, Spectrum base_color, float base_weight,
     float diffuse_roughness, Spectrum specular_color, float specular_weight,
     float specular_roughness, float ior, float3 normal, OpenPbrCoat coat,
-    float ambient_ior, float metalness, float3 wo,
+    float ambient_ior, float metalness, float transmission,
+    Spectrum transmission_color, float3 wo,
     T tables) {
   const uint top = builder.closure.count;
   float relative_ior = ior / ambient_ior;
@@ -103,13 +104,23 @@ public void OpenPbrAddOpaque<T : IAlbedoTables>(
         alpha, kScatterReflect, false, normal, true), wo, tables);
   }
   const Lobe diffuse = MakeEonLobe(base_color, diffuse_roughness, normal);
-  if (metalness < 1.0 && base_weight > 0.0) {
+  const float diffuse_weight = base_weight * (1.0 - transmission);
+  if (metalness < 1.0 && diffuse_weight > 0.0) {
     const uint base = ComposedAdd(builder,
         diffuse, wo, tables);
-    ComposedScale(builder, base, base + 1, SpectrumConstant(base_weight));
+    ComposedScale(builder, base, base + 1, SpectrumConstant(diffuse_weight));
     if (base > begin) {
       ComposedLayer(builder, begin, base, base + 1, wo);
     }
+  }
+  // The opaque and translucent slabs share the reflection above.
+  // Transmission already includes its Fresnel complement. At depth
+  // zero only transmission_color tints the refracted light.
+  if (metalness < 1.0 && transmission > 0.0) {
+    const uint glass = ComposedAdd(builder, MakeGgxDielectricLobe(eta,
+        transmission_color, alpha, kScatterTransmit, false, normal, false),
+        wo, tables);
+    ComposedScale(builder, glass, glass + 1, SpectrumConstant(transmission));
   }
   const uint metal = builder.closure.count;
   if (metalness > 0.0) {
@@ -129,7 +140,7 @@ public void OpenPbrAddOpaque<T : IAlbedoTables>(
         ComposedAlbedo(builder, top, begin, wo));
     if (coat.darkening > 0.0 && coat.ior != ambient_ior) {
       through = through * OpenPbrDarkening(coat, coat.ior / ambient_ior, wo,
-          eta, specular_roughness, specular_color, diffuse, base_weight,
+          eta, specular_roughness, specular_color, diffuse, diffuse_weight,
           metalness, base_color * (base_weight * specular_weight));
     }
 #if LOTUS_COMPOSED_FULL

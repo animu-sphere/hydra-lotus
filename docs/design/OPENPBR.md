@@ -3,10 +3,10 @@ status: proposed
 owner: hydra-lotus
 ---
 
-# OpenPBR fuzz, coat and opaque reflection
+# OpenPBR fuzz, coat, reflection and transmission
 
 This first part of [LOTUS-MATERIALX-08](MATERIALX_SHADING_MODELS.md#phase-c--openpbr)
-defines the outer layer and opaque dielectric and metal bases for MaterialX's
+defines the outer layer and dielectric and metal bases for MaterialX's
 OpenPBR Surface 1.1.1 node. The CPU probe can place fuzz over a coated
 or bare base.
 
@@ -157,6 +157,29 @@ applying the per-lobe selection floor. Check the normal-incidence tint,
 the energy bound and sampling with an absorbing coat, and a white
 furnace with fuzz above a half-covered base with both GGX lobes active.
 
+## Zero-depth transmission
+
+For the [translucent base](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/translucentbase)
+with transmission_depth = 0, mix the opaque dielectric and glass by
+t = transmission_weight. Both share the same GGX reflection. Scale
+the layered EON contribution by 1 − t. Add a solid GGX transmission
+lobe weighted by t and tinted by transmission_color. It uses the same
+modulated IOR and coat-roughened alpha as the reflection. Its Fresnel
+complement is already included, so apply the dielectric layer operation
+only to EON. At index match retain straight-through delta transmission.
+
+Metal replaces a fraction m of the entire dielectric, so the resulting
+transmission weight is (1 − m)t. Estimate the albedo for coat darkening
+with only the remaining diffuse fraction. The probe uses the existing
+two-direction coat attenuation approximation for the entire base.
+This tests a single interface. Positive-depth absorption, volume
+scattering and tracking the interior medium remain outside this probe.
+
+The tests compare transmitted values against a separate GGX lobe with
+a known modulated IOR, including fractional and full metal coverage.
+They exercise smooth and rough glass, index matching and the six-lobe
+combination of fuzz, coat, reflection, EON, refraction and metal.
+
 ## Metal
 
 Use the [OpenPBR F82-tint model](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/metal).
@@ -189,7 +212,7 @@ original specular roughness r and the EON normal albedo E to estimate
 the return probability K and the RGB base albedo R.
 
 ```text
-R_d = f specular_color + (1 − f) base_weight E
+R_d = f specular_color + (1 − f) (1 − t) base_weight E
 R = lerp(R_d, specular_weight F0, m)
 K = lerp(Fresnel(μo, c/a), internal_average, lerp(1, r, lerp(f, 1, m)))
 Δ = (1 − K) / (1 − K R)

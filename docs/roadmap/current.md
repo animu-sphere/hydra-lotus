@@ -80,8 +80,8 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    internal reflection darkening, specular IOR modulation and the
    independent-lobe correction for spurious total internal reflection.
    The opaque base mixes F82-tinted metal with the dielectric slab.
-   Resolve transmission and remaining
-   inputs, then connect the IR, Hydra reader, both
+   The probe also covers zero-depth tinted GGX transmission. Resolve
+   volume transport and remaining inputs, then connect the IR, Hydra reader, both
    integrators and fixtures. The probe alone does not establish support
    for rendering OpenPBR materials.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
