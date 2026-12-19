@@ -402,11 +402,11 @@ the window is closed.
 bundles. It needs an `openstrata.plugin.yaml`, which this renderer project
 does not have, so here it stops with "no openstrata.plugin.yaml".
 
-To open a file format a plugin provides, compose the plugin with the
-renderer in an OpenStrata Formation: the
-[glTF host session](../../formations/gltf-host-session/README.md) pins the
-`lookdev` runtime, usd-gltf-plugins' file format plugin and the Lotus Hydra
-package, and opens a glTF file in `usdview` with Lotus.
+To open a model directly in `usdview` with Lotus, use the
+[glTF host session](../../formations/gltf-host-session/README.md) or the
+[FBX host session](../../formations/fbx-host-session/README.md).
+Each OpenStrata Formation combines the `lookdev` runtime, the corresponding
+file format plugin and the Lotus Hydra package.
 
 ## The standalone viewport
 

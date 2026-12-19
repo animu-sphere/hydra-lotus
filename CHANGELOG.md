@@ -9,6 +9,8 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ### Added
 
+- The [FBX host session](formations/fbx-host-session/README.md) opens FBX
+  files in `usdview` with usd-fbx-plugins and Lotus.
 - The [OpenPBR constant subset](docs/reference/SCENE.md#materialx-openpbr)
   reaches both Vulkan integrators and Hydra. Closed solids support four
   nested media. Wavefront path storage grows from 80 to 96 bytes per
