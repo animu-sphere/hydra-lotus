@@ -82,6 +82,15 @@ void StoreClosure(SurfaceHit hit, inout RestirSurface surface) {
   surface.model = float4(float(closure.model), 0.0, 0.0, 0.0);
   surface.extension = float4(0.0);
   [unroll] for (int i = 0; i < 3; ++i) surface.standard[i] = float4(0.0);
+  if (closure.model == kOpenPbrClosure) {
+    surface.base_alpha = hit.open_pbr.layers[0];
+    surface.dielectric_metallic = hit.open_pbr.layers[1];
+    surface.fresnel = hit.open_pbr.layers[2];
+    surface.extension = hit.open_pbr.layers[3];
+    [unroll] for (int i = 0; i < 3; ++i) surface.standard[i] = hit.open_pbr.layers[i + 4];
+    surface.model.yzw = hit.open_pbr.coat_normal;
+    return;
+  }
   if (closure.model == kStandardSurfaceClosure) {
     float lanes[kStandardSurfaceLanes];
     PackStandardSurfaceTerms(hit.standard, lanes);
@@ -125,6 +134,16 @@ void StoreClosure(SurfaceHit hit, inout RestirSurface surface) {
 }
 
 BsdfClosure LoadClosure(RestirSurface source) {
+  if (uint(source.model.x) == kOpenPbrClosure) {
+    OpenPbrTerms terms;
+    terms.layers[0] = source.base_alpha;
+    terms.layers[1] = source.dielectric_metallic;
+    terms.layers[2] = source.fresnel;
+    terms.layers[3] = source.extension;
+    [unroll] for (int i = 0; i < 3; ++i) terms.layers[i + 4] = source.standard[i];
+    terms.coat_normal = source.model.yzw;
+    return OpenPbrClosure(terms, source.outgoing.xyz, 1.0);
+  }
   if (uint(source.model.x) == kStandardSurfaceClosure) {
     float lanes[kStandardSurfaceLanes];
     lanes[0] = source.base_alpha.x;

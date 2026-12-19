@@ -344,9 +344,9 @@ constexpr std::uint32_t kQueueStateWords =
 static_assert(kQueueStateWords * sizeof(std::uint32_t) <= 65536);
 // Two ray queues and the hit queue.
 constexpr VkDeviceSize kWavefrontQueues = 3;
-// A path slot's state in common/path_state.slang: five sections of one
+// A path slot's state in common/path_state.slang: six sections of one
 // 16-byte entry per slot.
-constexpr VkDeviceSize kPathStateBytes = 5 * 16;
+constexpr VkDeviceSize kPathStateBytes = 6 * 16;
 // Timestamps: the scene pass's first and last (kSceneTimestamps), then the
 // wavefront kernels': before the camera kernel, after it, after the first
 // round's shade, after each later round's intersect and shade, and after

@@ -20,6 +20,7 @@ public static const uint kThroughputSection = 2; // throughput, last pdf/flags
 public static const uint kRadianceSection = 3;
 // Instance, primitive, barycentrics.
 public static const uint kHitSection = 4;
+public static const uint kSolidSection = 5; // nested OpenPBR instance slots + 1
 
 [[vk::binding(7, 0)]] public RWStructuredBuffer<uint4> paths;
 

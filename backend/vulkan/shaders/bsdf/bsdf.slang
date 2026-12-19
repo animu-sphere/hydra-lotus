@@ -16,12 +16,14 @@ __exported import bsdf.albedo;
 __exported import bsdf.composed;
 __exported import bsdf.gltf_pbr;
 __exported import bsdf.standard_surface;
+__exported import bsdf.openpbr;
 import common.spectrum;
 
 // The closure's model tag: the hit's ShadingModel (gpu_scene.hpp).
 public static const uint kPreviewSurfaceClosure = 0;
 public static const uint kGltfPbrClosure = 1;
 public static const uint kStandardSurfaceClosure = 2;
+public static const uint kOpenPbrClosure = 3;
 
 // The closure of a hit, whatever its shading model: the model tag and the
 // representation that model uses. The functions below dispatch on the tag.
@@ -40,8 +42,7 @@ public BsdfClosure MakeBsdfClosure(PreviewClosure preview) {
 }
 
 // A MaterialX model's closure. Its mixture-ratio weights are the composed
-// closure's (docs/design/LAYERED_BSDF.md section 5.5); its only delta is
-// Standard Surface's refraction.
+// closure's (docs/design/LAYERED_BSDF.md section 5.5).
 public BsdfClosure MakeBsdfClosure(uint model, ComposedClosure composed) {
   BsdfClosure closure;
   closure.model = model;
@@ -57,6 +58,7 @@ public Spectrum BsdfEvaluate(BsdfClosure closure, float3 wo, float3 wi) {
   switch (closure.model) {
   case kGltfPbrClosure:
   case kStandardSurfaceClosure:
+  case kOpenPbrClosure:
     return ComposedEvaluate(closure.composed, wo, wi);
   case kPreviewSurfaceClosure:
   default:
@@ -72,6 +74,7 @@ public float BsdfPdf(BsdfClosure closure, float3 wo, float3 wi) {
   switch (closure.model) {
   case kGltfPbrClosure:
   case kStandardSurfaceClosure:
+  case kOpenPbrClosure:
     return ComposedPdf(closure.composed, wo, wi);
   case kPreviewSurfaceClosure:
   default:
@@ -87,6 +90,7 @@ public bool BsdfSample(BsdfClosure closure, float3 wo, float3 u,
   switch (closure.model) {
   case kGltfPbrClosure:
   case kStandardSurfaceClosure:
+  case kOpenPbrClosure:
     return ComposedSample(closure.composed, wo, u, sample);
   case kPreviewSurfaceClosure:
   default:

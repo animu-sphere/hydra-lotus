@@ -7,6 +7,13 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ## [Unreleased]
 
+### Added
+
+- The [OpenPBR constant subset](docs/reference/SCENE.md#materialx-openpbr)
+  reaches both Vulkan integrators and Hydra. Closed solids support four
+  nested media. Wavefront path storage grows from 80 to 96 bytes per
+  pixel. Rebuild material consumers and install matching shaders.
+
 ### Changed
 
 - Vulkan renderer creation now loads shaders compiled per pass and kernel.

@@ -277,10 +277,56 @@ struct StandardSurface {
          std::all_of(m.emission_color.value.begin(), m.emission_color.value.end(), nonnegative);
 }
 
-// Reserved for LOTUS-MATERIALX-08.
+// MaterialX OpenPBR Surface 1.1.1, constant isotropic inputs.
 struct OpenPbr {
+  std::array<float, 3> base_color{0.8F, 0.8F, 0.8F};
+  float base_weight = 1.0F;
+  std::array<float, 3> specular_color{1.0F, 1.0F, 1.0F};
+  float specular_weight = 1.0F;
+  std::array<float, 3> transmission_color{1.0F, 1.0F, 1.0F};
+  float transmission_weight = 0.0F;
+  std::array<float, 3> fuzz_color{1.0F, 1.0F, 1.0F};
+  float fuzz_weight = 0.0F;
+  std::array<float, 3> coat_color{1.0F, 1.0F, 1.0F};
+  float coat_weight = 0.0F;
+  float base_diffuse_roughness = 0.0F;
+  float base_metalness = 0.0F;
+  float specular_roughness = 0.3F;
+  float specular_ior = 1.5F;
+  float fuzz_roughness = 0.5F;
+  float coat_roughness = 0.0F;
+  float coat_ior = 1.6F;
+  float coat_darkening = 1.0F;
+  float transmission_depth = 0.0F;
+
   bool operator==(const OpenPbr&) const = default;
 };
+
+[[nodiscard]] inline bool ValidOpenPbrConstants(const OpenPbr& m) {
+  const auto unit = [](float x) { return x >= 0.0F && x <= 1.0F; };
+  const auto color = [&](const auto& rgb) {
+    return std::all_of(rgb.begin(), rgb.end(), unit);
+  };
+  return color(m.base_color) &&
+         unit(m.base_weight) &&
+         color(m.specular_color) &&
+         std::isfinite(m.specular_weight) && m.specular_weight >= 0.0F &&
+         color(m.transmission_color) &&
+         unit(m.transmission_weight) &&
+         color(m.fuzz_color) &&
+         unit(m.fuzz_weight) &&
+         color(m.coat_color) &&
+         unit(m.coat_weight) &&
+         unit(m.base_diffuse_roughness) &&
+         unit(m.base_metalness) &&
+         unit(m.specular_roughness) &&
+         std::isfinite(m.specular_ior) && m.specular_ior >= 1.0F &&
+         unit(m.fuzz_roughness) &&
+         unit(m.coat_roughness) &&
+         std::isfinite(m.coat_ior) && m.coat_ior >= 1.0F &&
+         unit(m.coat_darkening) &&
+         std::isfinite(m.transmission_depth) && m.transmission_depth >= 0.0F;
+}
 
 // The Lotus material IR (design policy section 18,
 // docs/design/MATERIAL_IR_V2.md): what a host's material translator produces

@@ -24,6 +24,7 @@ static const float kMaxSurvival = 0.95;
 // Design policy section 8. Light-carrying values are Spectrum (DES-Q3).
 public struct PathState {
   public RayDesc ray;
+  public uint4 solids;
   public Spectrum throughput;
   public Spectrum radiance;
   public uint pixelIndex;
@@ -52,6 +53,7 @@ bool WeighFoundLight(PathState path) {
 // filter).
 public PathState StartPath(uint2 pixel) {
   PathState path;
+  path.solids = uint4(0);
   path.throughput = SpectrumConstant(1.0);
   path.radiance = SpectrumConstant(0.0);
   path.pixelIndex = pixel.y * path_constants.width + pixel.x;
@@ -80,7 +82,7 @@ public bool ReservoirPrimary(uint depth) {
 // against BSDF sampling's density for its direction by the power heuristic
 // unless only next event estimation finds it.
 Spectrum ShadowedLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
-    float3 origin, LightSample sample) {
+    float3 origin, LightSample sample, OpenPbrMedium medium) {
   // As for a sampled direction, light below the geometric surface does not
   // reach it.
   if (!(sample.pdf > 0.0) || MaxComponent(sample.radiance) <= 0.0 ||
@@ -110,7 +112,8 @@ Spectrum ShadowedLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
       ? 1.0
       : PowerHeuristic(sample.pdf, BsdfPdf(surface.bsdf, wo, wi));
   const Spectrum contribution =
-      f * sample.radiance * (transmittance * weight / sample.pdf);
+      f * sample.radiance * (transmittance * weight / sample.pdf) *
+      OpenPbrTransmittance(medium, sample.distance);
   return IsFinite(contribution) ? contribution : SpectrumConstant(0.0);
 }
 
@@ -121,7 +124,7 @@ Spectrum ShadowedLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
 // cosine-weighted directions sample it better than uniform directions
 // would.
 Spectrum DirectLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
-    inout uint rng) {
+    inout uint rng, OpenPbrMedium medium) {
   if (path_constants.light_count == 0) {
     return SpectrumConstant(0.0);
   }
@@ -131,16 +134,17 @@ Spectrum DirectLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
   u.z = NextRandom(rng);
   u.w = NextRandom(rng);
   const float3 origin = OffsetRayOrigin(surface.position, surface.normal);
-  return ShadowedLight(surface, basis, wo, origin, SampleLight(u, origin));
+  return ShadowedLight(surface, basis, wo, origin, SampleLight(u, origin), medium);
 }
 
 // Under BSDF sampling, the parallel lights no sampled direction finds: each
 // through its own shadow ray, drawing no random numbers.
-Spectrum ParallelLights(SurfaceHit surface, ShadingFrame basis, float3 wo) {
+Spectrum ParallelLights(SurfaceHit surface, ShadingFrame basis, float3 wo,
+    OpenPbrMedium medium) {
   const float3 origin = OffsetRayOrigin(surface.position, surface.normal);
   Spectrum sum = SpectrumConstant(0.0);
   for (uint index = 0; index < path_constants.analytic_count; ++index) {
-    sum = sum + ShadowedLight(surface, basis, wo, origin, ParallelLight(index));
+    sum = sum + ShadowedLight(surface, basis, wo, origin, ParallelLight(index), medium);
   }
   return sum;
 }
@@ -162,7 +166,15 @@ float EmissionWeight(PathState path, Hit hit, SurfaceHit surface) {
 // (false) or samples the BSDF and leaves the continuation ray in path.ray
 // (true).
 public bool ScatterPath(inout PathState path, Hit hit) {
-  const SurfaceHit surface = ReconstructHit(hit, path.ray.Direction);
+  OpenPbrMedia media = SceneMedia(path.solids);
+  const SurfaceHit surface = ReconstructHit(hit, path.ray.Direction, media);
+  if (!surface.valid_boundary) return false;
+  const Spectrum incident = path.throughput;
+  const OpenPbrMedium medium = OpenPbrCurrentMedium(media);
+  if (medium.depth > 0.0) {
+    path.throughput = incident * OpenPbrTransmittance(
+        medium, length(surface.position - path.ray.Origin));
+  }
   Spectrum emission = surface.emission;
   if (WeighFoundLight(path) && path.depth != 0 && MaxComponent(emission) > 0.0) {
     emission = emission * EmissionWeight(path, hit, surface);
@@ -171,10 +183,10 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   // The analytic lights the continuation ray crossed before the hit. Camera
   // rays do not see them.
   if (path.depth != 0 && path_constants.analytic_count != 0) {
-    path.radiance = path.radiance + path.throughput *
+    path.radiance = path.radiance + incident *
         CrossedLights(path.ray.Origin, path.ray.Direction,
             dot(surface.position - path.ray.Origin, path.ray.Direction),
-            false, WeighFoundLight(path), path.lastPdf);
+            false, WeighFoundLight(path), path.lastPdf, medium);
   }
   if (path.depth >= path_constants.max_bounces) {
     return false;
@@ -192,10 +204,10 @@ public bool ScatterPath(inout PathState path, Hit hit) {
     path.radiance = path.radiance + path.throughput * InitialDirectLight(path.pixelIndex, surface, basis, wo);
   } else if (SampleLights()) {
     path.radiance = path.radiance +
-        path.throughput * DirectLight(surface, basis, wo, path.rngState);
+        path.throughput * DirectLight(surface, basis, wo, path.rngState, medium);
   } else if (path_constants.analytic_count != 0) {
     path.radiance = path.radiance +
-        path.throughput * ParallelLights(surface, basis, wo);
+        path.throughput * ParallelLights(surface, basis, wo, medium);
   }
   float3 u;
   u.x = NextRandom(path.rngState);
@@ -212,6 +224,12 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   const float side = dot(wi, surface.normal);
   if (sample.transmitted ? side >= 0.0 : side <= 0.0) {
     return false;
+  }
+  if (sample.transmitted && surface.bsdf.model == kOpenPbrClosure) {
+    if (!OpenPbrCrossBoundary(media, SceneSolid(hit.instance), surface.entering, true))
+      return false;
+    if (surface.entering) path.solids[media.count - 1] = hit.instance + 1;
+    else path.solids[media.count] = 0;
   }
   path.throughput = path.throughput * sample.weight;
   path.lastPdf = sample.pdf;
@@ -242,6 +260,6 @@ public void MissPath(inout PathState path) {
   if (path_constants.analytic_count != 0) {
     path.radiance = path.radiance + path.throughput *
         CrossedLights(path.ray.Origin, path.ray.Direction, kFloatMax, true,
-            WeighFoundLight(path), path.lastPdf);
+            WeighFoundLight(path), path.lastPdf, OpenPbrVacuum());
   }
 }

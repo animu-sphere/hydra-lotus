@@ -101,6 +101,16 @@ int main() try {
   invalid_material = material;
   Lotus::Preview(invalid_material).emission[2] = -1.0F;
   Reject([&] { world.SetMaterial("/paint", invalid_material); });
+  const auto reject_open_pbr = [&](auto edit) {
+    Lotus::Material invalid;
+    edit(invalid.surface.emplace<Lotus::OpenPbr>());
+    Reject([&] { world.SetMaterial("/paint", invalid); });
+  };
+  reject_open_pbr([](auto& m) { m.specular_ior = 0.9F; });
+  reject_open_pbr([](auto& m) { m.coat_darkening = -0.1F; });
+  reject_open_pbr([](auto& m) { m.fuzz_color[2] = 1.1F; });
+  reject_open_pbr([](auto& m) { m.transmission_depth = -1.0F; });
+  reject_open_pbr([](auto& m) { m.specular_weight = std::numeric_limits<float>::quiet_NaN(); });
   const auto reject_standard = [&](auto edit) {
     Lotus::Material invalid;
     edit(invalid.surface.emplace<Lotus::StandardSurface>());

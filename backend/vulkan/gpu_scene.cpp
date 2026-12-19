@@ -902,6 +902,9 @@ bool ValidMaterial(const SceneMaterial& entry) {
   if (const auto* gltf = std::get_if<GltfPbr>(&entry.material.surface)) {
     return ValidGltfPbr(*gltf);
   }
+  if (const auto* m = std::get_if<OpenPbr>(&entry.material.surface)) {
+    return ValidOpenPbrConstants(*m);
+  }
   if (const auto* m = std::get_if<StandardSurface>(&entry.material.surface)) {
     return ValidStandardConstants(*m) &&
            ValidTextureInput(m->base.texture, false) &&
@@ -2099,6 +2102,26 @@ bool GpuScene::Apply(const SceneUpdate& update, std::string& detail) {
         record.parameters[4][3] = gltf->sheen_roughness.value;
         record.parameters[5][0] = gltf->clearcoat_roughness.value;
         record.parameters[5][1] = gltf->ior;
+      } else if (const auto* open = std::get_if<OpenPbr>(&material.surface)) {
+        std::copy(open->base_color.begin(), open->base_color.end(), record.parameters[0]);
+        record.parameters[0][3] = open->base_weight;
+        std::copy(open->specular_color.begin(), open->specular_color.end(), record.parameters[1]);
+        record.parameters[1][3] = open->specular_weight;
+        std::copy(open->transmission_color.begin(), open->transmission_color.end(), record.parameters[2]);
+        record.parameters[2][3] = open->transmission_weight;
+        std::copy(open->fuzz_color.begin(), open->fuzz_color.end(), record.parameters[3]);
+        record.parameters[3][3] = open->fuzz_weight;
+        std::copy(open->coat_color.begin(), open->coat_color.end(), record.parameters[4]);
+        record.parameters[4][3] = open->coat_weight;
+        record.parameters[5][0] = open->base_diffuse_roughness;
+        record.parameters[5][1] = open->base_metalness;
+        record.parameters[5][2] = open->specular_roughness;
+        record.parameters[5][3] = open->specular_ior;
+        record.parameters[6][0] = open->fuzz_roughness;
+        record.parameters[6][1] = open->coat_roughness;
+        record.parameters[6][2] = open->coat_ior;
+        record.parameters[6][3] = open->coat_darkening;
+        record.parameters[7][0] = open->transmission_depth;
       } else if (const auto* m = std::get_if<StandardSurface>(&material.surface)) {
         if (m->thin_walled) record.model_flags |= kStandardThinWalled << kMaterialFlagShift;
         std::copy(m->base_color.value.begin(), m->base_color.value.end(), record.parameters[0]);
@@ -2757,6 +2780,28 @@ bool GpuScene::ReadBack(GpuSceneContents& contents, std::string& detail) {
       gltf.sheen_roughness.value = record.parameters[4][3];
       gltf.clearcoat_roughness.value = record.parameters[5][0];
       gltf.ior = record.parameters[5][1];
+    } else if ((record.model_flags & ((1U << kMaterialFlagShift) - 1U)) ==
+               static_cast<std::uint32_t>(ShadingModel::OpenPbr)) {
+      auto& m = material.surface.emplace<OpenPbr>();
+      std::copy_n(record.parameters[0], 3, m.base_color.begin());
+      m.base_weight = record.parameters[0][3];
+      std::copy_n(record.parameters[1], 3, m.specular_color.begin());
+      m.specular_weight = record.parameters[1][3];
+      std::copy_n(record.parameters[2], 3, m.transmission_color.begin());
+      m.transmission_weight = record.parameters[2][3];
+      std::copy_n(record.parameters[3], 3, m.fuzz_color.begin());
+      m.fuzz_weight = record.parameters[3][3];
+      std::copy_n(record.parameters[4], 3, m.coat_color.begin());
+      m.coat_weight = record.parameters[4][3];
+      m.base_diffuse_roughness = record.parameters[5][0];
+      m.base_metalness = record.parameters[5][1];
+      m.specular_roughness = record.parameters[5][2];
+      m.specular_ior = record.parameters[5][3];
+      m.fuzz_roughness = record.parameters[6][0];
+      m.coat_roughness = record.parameters[6][1];
+      m.coat_ior = record.parameters[6][2];
+      m.coat_darkening = record.parameters[6][3];
+      m.transmission_depth = record.parameters[7][0];
     } else if ((record.model_flags & ((1U << kMaterialFlagShift) - 1U)) ==
                static_cast<std::uint32_t>(ShadingModel::StandardSurface)) {
       auto& m = material.surface.emplace<StandardSurface>();

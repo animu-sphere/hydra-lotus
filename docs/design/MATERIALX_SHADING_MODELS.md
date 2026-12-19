@@ -376,11 +376,9 @@ This direction changes four earlier positions; each owner now points here.
 | [v0.8.0's scope](../roadmap/README.md#v080--materials--lighting): coat and OpenPBR enter only with an asset gap and, for new lobes, a transport contract | The transport contract still comes first: LOTUS-MATERIALX-02 and 03 are it. |
 | [DES-Q6](DESIGN_POLICY.md#53-open-questions): how a glTF PBR–compatible mapping reaches Lotus | Through MaterialX's glTF PBR surface on the composed stage, as the [integration scope](INTEGRATION_SCOPE_POLICY.md#1-the-rule) requires; no glTF file is parsed. |
 
-Today's material is the single
-[`Lotus::Material`](../reference/SCENE.md#materials-and-environment), with
-`UsdPreviewSurface`'s defaults. The
+[`Lotus::Material`](../reference/SCENE.md#materials-and-environment)
+defaults to `UsdPreviewSurface`. Hydra translates the
 [Standard Surface subset](../reference/SCENE.md#materialx-standard-surface)
-is translated into it and warns for every input it cannot represent, and
-other MaterialX surfaces, OpenPBR's included, warn and fall back to the
-default material. IR v2 replaces that flattening for the three models;
-`UsdPreviewSurface` keeps its current behaviour.
+to Preview and sends [glTF PBR](../reference/SCENE.md#materialx-gltf-pbr)
+and [OpenPBR](../reference/SCENE.md#materialx-openpbr) to their own IR
+variants. See the linked contracts for unsupported inputs.

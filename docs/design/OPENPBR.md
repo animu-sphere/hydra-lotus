@@ -225,9 +225,16 @@ Snell's law in both directions, absorption at zero, half, full and twice
 the reference depth, and restoration of enclosing media through all
 four levels. Check matched-index delta weights separately.
 
-Scene integration, intersecting solids with priorities, scattering and
-camera starts inside a medium remain open. This experiment leaves the
-[dielectric transmission contract](TRANSMISSION.md) unchanged.
+For the [constant scene subset](../reference/SCENE.md#materialx-openpbr),
+use one instance per solid. Encode the four instance slots plus one
+in a uint4, with zero for unused entries. Recover immutable material
+parameters from the instance table. Both integrators share this stack.
+For an analytic light crossed before the next surface, attenuate only
+to the light. Use the shadow segment length for direct lighting.
+
+Intersecting solids with priorities, scattering and camera starts inside
+a medium remain open. The [dielectric transmission contract](TRANSMISSION.md)
+for other models stays unchanged.
 
 ## Metal
 

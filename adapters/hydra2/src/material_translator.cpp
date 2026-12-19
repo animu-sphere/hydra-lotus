@@ -76,6 +76,8 @@ TF_DEFINE_PRIVATE_TOKENS(Tokens,
     (mtlx)
     ((mtlxPreviewSurface, "ND_UsdPreviewSurface_surfaceshader"))
     ((standardSurface, "ND_standard_surface_surfaceshader"))
+    ((openPbr, "ND_open_pbr_surface_surfaceshader"))
+    (geometry_normal)
     ((gltfPbr, "ND_gltf_pbr_surfaceshader"))
     (emissive)
     (emissive_strength)
@@ -282,7 +284,7 @@ protected:
       Report(translation_, *reading.diagnostic);
     }
     if (reading.value.normal_map && input != Tokens->normal &&
-        input != Tokens->clearcoat_normal) {
+        input != Tokens->clearcoat_normal && input != Tokens->geometry_normal) {
       Diagnose(Kind::UnsupportedGraph, input, reading,
           "a normal map on an input that is no normal");
       reading.value = Default(input);
@@ -449,6 +451,68 @@ protected:
   const Graph::NodeDef& def_;
   HdLotusMaterialTranslation& translation_;
   Graph::GraphReader graph_;
+};
+
+class OpenPbrReader : public MaterialXReader {
+public:
+  using MaterialXReader::MaterialXReader;
+
+  void Translate() {
+    auto& m = translation_.material.surface.emplace<Lotus::OpenPbr>();
+    Color("base_color", m.base_color);
+    Scalar(TfToken("base_weight"), m.base_weight, nullptr, 0, 1);
+    Color("specular_color", m.specular_color);
+    Scalar(TfToken("specular_weight"), m.specular_weight, nullptr, 0, 3.4e38);
+    Color("transmission_color", m.transmission_color);
+    Scalar(TfToken("transmission_weight"), m.transmission_weight, nullptr, 0, 1);
+    Color("fuzz_color", m.fuzz_color);
+    Scalar(TfToken("fuzz_weight"), m.fuzz_weight, nullptr, 0, 1);
+    Color("coat_color", m.coat_color);
+    Scalar(TfToken("coat_weight"), m.coat_weight, nullptr, 0, 1);
+    Scalar(TfToken("base_diffuse_roughness"), m.base_diffuse_roughness, nullptr, 0, 1);
+    Scalar(TfToken("base_metalness"), m.base_metalness, nullptr, 0, 1);
+    Scalar(TfToken("specular_roughness"), m.specular_roughness, nullptr, 0, 1);
+    Scalar(TfToken("specular_ior"), m.specular_ior, nullptr, 1, 3.4e38);
+    Scalar(TfToken("fuzz_roughness"), m.fuzz_roughness, nullptr, 0, 1);
+    Scalar(TfToken("coat_roughness"), m.coat_roughness, nullptr, 0, 1);
+    Scalar(TfToken("coat_ior"), m.coat_ior, nullptr, 1, 3.4e38);
+    Scalar(TfToken("coat_darkening"), m.coat_darkening, nullptr, 0, 1);
+    Scalar(TfToken("transmission_depth"), m.transmission_depth, nullptr, 0, 3.4e38);
+    auto& geometry = translation_.material.geometry;
+    Scalar(TfToken("geometry_opacity"), geometry.opacity, &geometry.opacity_texture, 0, 1);
+    NormalInput(Tokens->geometry_normal, geometry.normal_texture, &geometry.normal);
+    for (const char* input : {"specular_roughness_anisotropy", "coat_roughness_anisotropy",
+             "transmission_scatter", "transmission_dispersion_scale", "subsurface_weight",
+             "thin_film_weight", "emission_luminance"}) {
+      Neutral(TfToken(input), 0, "unsupported OpenPBR feature");
+    }
+    const TfToken thin("geometry_thin_walled");
+    const VtValue* flag = Parameter(node_, thin);
+    if (flag && flag->IsHolding<bool>() && !Connection(node_, thin)) {
+      if (flag->UncheckedGet<bool>()) {
+        Report(translation_, {Kind::UnrepresentedInput, thin, path_, node_.nodeTypeId,
+                                 "OpenPBR transmission requires closed solids"});
+      }
+    } else {
+      Neutral(thin, 0, "OpenPBR transmission requires closed solids");
+    }
+    for (const char* name : {"geometry_coat_normal", "geometry_tangent", "geometry_coat_tangent"}) {
+      const TfToken input(name);
+      if (Parameter(node_, input) || Connection(node_, input)) {
+        Report(translation_, {Kind::UnrepresentedInput, input, path_, node_.nodeTypeId,
+                                 "OpenPBR uses the mesh normal for the coat and isotropic lobes"});
+      }
+    }
+    UnknownInputs();
+  }
+
+private:
+  void Color(const char* name, std::array<float, 3>& rgb) {
+    if (const auto value = ConstantOnly(TfToken(name))) {
+      for (std::size_t i = 0; i < 3; ++i)
+        rgb[i] = static_cast<float>(std::clamp(value->constant[i], 0.0, 1.0));
+    }
+  }
 };
 
 // Translates an ND_standard_surface_surfaceshader node
@@ -1062,6 +1126,12 @@ HdLotusMaterialTranslation HdLotusTranslateMaterial(
     return unsupported(terminal->second.upstreamNode, {},
         "the surface terminal names no shader node");
   }
+  if (node->second.nodeTypeId == Tokens->openPbr) {
+    OpenPbrReader(converted, node->first, node->second,
+        *Graph::FindNodeDef(Tokens->openPbr), translation)
+        .Translate();
+    return translation;
+  }
   if (node->second.nodeTypeId == Tokens->standardSurface) {
     StandardSurfaceReader(converted, node->first, node->second,
         *Graph::FindNodeDef(Tokens->standardSurface), translation)
@@ -1079,7 +1149,7 @@ HdLotusMaterialTranslation HdLotusTranslateMaterial(
     return unsupported(node->first, node->second.nodeTypeId,
         "the surface shader is " + node->second.nodeTypeId.GetString() +
             ", none of UsdPreviewSurface, "
-            "ND_standard_surface_surfaceshader and "
+            "ND_standard_surface_surfaceshader, ND_open_pbr_surface_surfaceshader and "
             "ND_gltf_pbr_surfaceshader");
   }
 

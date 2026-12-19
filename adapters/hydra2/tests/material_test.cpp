@@ -522,14 +522,37 @@ void TranslatorCases() {
             translation.material == Lotus::Material{},
       "an empty network was not reported as unsupported");
 
+  const TfToken open("ND_open_pbr_surface_surfaceshader");
+  translation = HdLotusTranslateMaterial(Surface(open, {}));
+  Check(translation.diagnostics.empty() &&
+            std::get<Lotus::OpenPbr>(translation.material.surface) == Lotus::OpenPbr{},
+      "OpenPBR defaults changed");
+  translation = HdLotusTranslateMaterial(Surface(open,
+      {{TfToken("transmission_weight"), VtValue(1.0F)},
+          {TfToken("transmission_color"), VtValue(GfVec3f(0.25F, 0.5F, 1.0F))},
+          {TfToken("transmission_depth"), VtValue(2.0F)},
+          {TfToken("coat_darkening"), VtValue(0.3F)},
+          {TfToken("fuzz_weight"), VtValue(0.2F)},
+          {TfToken("base_metalness"), VtValue(0.4F)},
+          {TfToken("geometry_opacity"), VtValue(0.75F)},
+          {TfToken("geometry_thin_walled"), VtValue(true)}}));
+  const auto& slab = std::get<Lotus::OpenPbr>(translation.material.surface);
+  Check(slab.transmission_weight == 1 && slab.transmission_depth == 2 &&
+            slab.transmission_color[0] == 0.25F && slab.coat_darkening == 0.3F &&
+            slab.fuzz_weight == 0.2F && slab.base_metalness == 0.4F &&
+            translation.material.geometry.opacity == 0.75F &&
+            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
+                Tokens({"geometry_thin_walled"}),
+      "OpenPBR parameters or unsupported feature diagnostics changed");
+
   translation = HdLotusTranslateMaterial(
-      Surface(TfToken("ND_open_pbr_surface_surfaceshader"), {}));
+      Surface(TfToken("ND_unknown_surfaceshader"), {}));
   Check(translation.diagnostics.size() == 1 &&
             translation.diagnostics.front().kind == HdLotusMaterialDiagnosticKind::UnsupportedSurface &&
             translation.diagnostics.front().node_type ==
-                TfToken("ND_open_pbr_surface_surfaceshader") &&
+                TfToken("ND_unknown_surfaceshader") &&
             translation.diagnostics.front().detail.find(
-                "ND_open_pbr_surface_surfaceshader") != std::string::npos,
+                "ND_unknown_surfaceshader") != std::string::npos,
       "an unsupported surface shader was not named");
 
   constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();

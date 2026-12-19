@@ -178,9 +178,11 @@ void ValidateMaterial(const Material& material_ir) {
     ValidateTextureInput(standard->emission_color.texture, true);
     return;
   }
-  if (material_ir.Model() != ShadingModel::UsdPreviewSurface) {
-    throw std::invalid_argument(
-        "OpenPBR materials have no parameters yet");
+  if (const auto* open = std::get_if<OpenPbr>(&material_ir.surface)) {
+    if (!ValidOpenPbrConstants(*open)) {
+      throw std::invalid_argument("OpenPBR parameter outside its range");
+    }
+    return;
   }
   const PreviewSurface& material = Preview(material_ir);
   if (!Finite(material.base_color) ||

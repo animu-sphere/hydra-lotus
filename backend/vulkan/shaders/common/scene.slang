@@ -6,6 +6,7 @@
 module scene;
 
 import bsdf.bsdf;
+import bsdf.lobes;
 import sampling.sampling;
 import common.spectrum;
 
@@ -127,6 +128,9 @@ public struct MaterialRecord {
   // Standard Surface: six colour/weight pairs (base, specular, transmission,
   // sheen, coat, emission), eight scalar parameters, the two coat effects
   // and the specular and coat reflectances at normal incidence.
+  // OpenPBR: five colour/weight pairs (base, specular, transmission, fuzz,
+  // coat), diffuse roughness, metalness, specular roughness and IOR, fuzz
+  // roughness, coat roughness, IOR and darkening, then transmission depth.
   public float4 parameters[9];
 };
 
@@ -305,7 +309,17 @@ public RayDesc CameraRay(float2 ndc) {
   return ray;
 }
 
+// Seven material rows and a local coat normal also fit the existing
+// ReSTIR receiver. Bake depth-based tint into the interface colour.
+public struct OpenPbrTerms {
+  public float4 layers[7];
+  public float3 coat_normal;
+}
+
 public struct SurfaceHit {
+  public OpenPbrTerms open_pbr;
+  public bool entering;
+  public bool valid_boundary;
   public float3 position;
   // The geometric normal, facing the incoming ray. Surfaces are two-sided;
   // which side of a solid the ray is on is in `bsdf`.
@@ -663,6 +677,8 @@ float3 Emission(MaterialRecord material, float2 st, float mu) {
   switch (MaterialModel(material)) {
   case kStandardSurface:
     return StandardEmission(material, st, mu);
+  case kOpenPbrClosure:
+    return float3(0.0);
   case kGltfPbr:
     return GltfEmission(material, st);
   case kUsdPreviewSurface:
@@ -1095,7 +1111,8 @@ public float EmitterPdf(Hit hit, float area) {
 // for the direction by the power heuristic, the ray's own density being
 // `pdf`.
 Spectrum CrossedLight(uint index, float3 origin, float3 direction,
-    float distance, bool escaped, bool weigh, float pdf) {
+    float distance, bool escaped, bool weigh, float pdf, OpenPbrMedium medium) {
+  float travel = distance;
   const AnalyticLightRecord light = path_constants.analytic_lights[index];
   const uint shape = light.shape.x;
   // The density with which light sampling finds this direction.
@@ -1118,6 +1135,7 @@ Spectrum CrossedLight(uint index, float3 origin, float3 direction,
     if (!(t < distance)) {
       return SpectrumConstant(0.0);
     }
+    travel = t;
     light_pdf = SphereConePdf(radius * radius / dot(offset, offset));
   } else if (shape == kRectLight || shape == kDiskLight) {
     const float facing = dot(direction, light.normal.xyz);
@@ -1144,6 +1162,7 @@ Spectrum CrossedLight(uint index, float3 origin, float3 direction,
                             : !(a * a + b * b <= 1.0)) {
       return SpectrumConstant(0.0);
     }
+    travel = t;
     light_pdf = t * t / (-facing * light.normal.w);
   } else if (shape == kDistantLight && escaped) {
     const float3 toward = light.axis_u.xyz;
@@ -1165,7 +1184,8 @@ Spectrum CrossedLight(uint index, float3 origin, float3 direction,
   }
   const float weight =
       weigh ? PowerHeuristic(pdf, light.radiance.w * light_pdf) : 1.0;
-  return SpectrumFromRgb(light.radiance.xyz) * weight;
+  return SpectrumFromRgb(light.radiance.xyz) * weight *
+      OpenPbrTransmittance(medium, travel);
 }
 
 // Whether the segment [0, distance] of a ray from `origin`, with per-axis
@@ -1186,12 +1206,12 @@ bool OverlapsBox(float3 low, float3 high, float3 origin, float3 inverse,
 // leaves are the sphere, rect and disk lights whose bounds the ray
 // overlaps, and only an escaping ray tests the distant lights.
 public Spectrum CrossedLights(float3 origin, float3 direction, float distance,
-    bool escaped, bool weigh, float pdf) {
+    bool escaped, bool weigh, float pdf, OpenPbrMedium medium) {
   Spectrum sum = SpectrumConstant(0.0);
   if (path_constants.light_nodes == 0) {
     for (uint index = 0; index < path_constants.analytic_count; ++index) {
       sum = sum + CrossedLight(index, origin, direction, distance, escaped,
-          weigh, pdf);
+          weigh, pdf, medium);
     }
     return sum;
   }
@@ -1219,7 +1239,7 @@ public Spectrum CrossedLights(float3 origin, float3 direction, float distance,
       if (enter0) {
         if ((child0 & kLightLeaf) != 0) {
           sum = sum + CrossedLight(child0 & ~kLightLeaf, origin, direction,
-              distance, escaped, weigh, pdf);
+              distance, escaped, weigh, pdf, medium);
         } else {
           next = child0;
         }
@@ -1227,7 +1247,7 @@ public Spectrum CrossedLights(float3 origin, float3 direction, float distance,
       if (enter1) {
         if ((child1 & kLightLeaf) != 0) {
           sum = sum + CrossedLight(child1 & ~kLightLeaf, origin, direction,
-              distance, escaped, weigh, pdf);
+              distance, escaped, weigh, pdf, medium);
         } else if (next == 0xFFFFFFFFu) {
           next = child1;
         } else {
@@ -1249,7 +1269,7 @@ public Spectrum CrossedLights(float3 origin, float3 direction, float distance,
                 uint64_t(path_constants.light_node_count) * 64);
     for (uint i = 0; i < path_constants.distant_count; ++i) {
       sum = sum + CrossedLight(distant[i], origin, direction, distance,
-          escaped, weigh, pdf);
+          escaped, weigh, pdf, medium);
     }
   }
   return sum;
@@ -1536,10 +1556,99 @@ void EvaluateStandardSurface(MaterialRecord material, InstanceRecord instance,
       1.0, inputs.metalness);
 }
 
+public OpenPbrSolid SceneSolid(uint id) {
+  const MaterialRecord material =
+      path_constants.materials[path_constants.instances[id].material_slot];
+  OpenPbrSolid solid;
+  solid.id = id;
+  solid.ior = material.parameters[5].w;
+  solid.medium.color = SpectrumFromRgb(material.parameters[2].xyz);
+  solid.medium.depth = material.parameters[7].x;
+  return solid;
+}
+
+// Instance slots are stable for the frame. Zero means vacuum, otherwise
+// encode slot + 1 so the wavefront queue carries just four words.
+public OpenPbrMedia SceneMedia(uint4 ids) {
+  OpenPbrMedia media;
+  media.count = 0;
+  for (uint i = 0; i < kOpenPbrMaxSolids; ++i) {
+    if (ids[i] == 0) break;
+    media.solids[i] = SceneSolid(ids[i] - 1);
+    ++media.count;
+  }
+  return media;
+}
+
+public BsdfClosure OpenPbrClosure(OpenPbrTerms terms, float3 wo, float ambient) {
+  const float4 base = terms.layers[0];
+  const float4 specular = terms.layers[1];
+  const float4 glass = terms.layers[2];
+  const float4 fuzz = terms.layers[3];
+  const float4 finish = terms.layers[4];
+  const float4 shape = terms.layers[5];
+  const float4 outer = terms.layers[6];
+  const float3 n = float3(0, 0, 1);
+  SceneAlbedoTables tables;
+  ComposedBuilder builder = ComposedBegin();
+  if (fuzz.w > 0.0) {
+    ComposedAdd(builder, MakeFuzzLobe(SpectrumFromRgb(fuzz.xyz), outer.x, n), wo, tables);
+    ComposedScale(builder, 0, 1, SpectrumConstant(fuzz.w));
+  }
+  const OpenPbrCoat coat = {finish.w, SpectrumFromRgb(finish.xyz),
+      outer.y, outer.z, terms.coat_normal, outer.w};
+  const OpenPbrMedium interior = {SpectrumFromRgb(glass.xyz), 0.0};
+  OpenPbrAddBase(builder, SpectrumFromRgb(base.xyz), base.w, shape.x,
+      SpectrumFromRgb(specular.xyz), specular.w, shape.z, shape.w, n,
+      coat, ambient, shape.y, glass.w, interior, wo, tables);
+  if (fuzz.w > 0.0) ComposedLayer(builder, 0, 1, builder.closure.count, wo);
+  return MakeBsdfClosure(kOpenPbrClosure, ComposedFinalize(builder, wo));
+}
+
+void EvaluateOpenPbr(MaterialRecord material, InstanceRecord instance, Hit hit,
+    float3 edge1, float3 edge2, float3 normal, float3 direction,
+    OpenPbrMedia media, inout SurfaceHit surface) {
+  const float3 mesh_normal = surface.shading_normal;
+  const TextureInputRecord map = MaterialInput(material, kNormalSlot);
+  float3 tangent = material.geometry_normal.xyz;
+  if (map.mode != kConstantInput) {
+    tangent = clamp(Lookup(map, HitTexcoords(instance, material, hit)).xyz, -1.0, 1.0);
+  }
+  if (any(tangent != float3(0, 0, 1))) {
+    surface.shading_normal = MappedNormal(tangent,
+        TangentFrame(instance, map, hit, edge1, edge2, mesh_normal), surface.normal, direction);
+  }
+  const ShadingFrame basis = MakeShadingFrame(surface.shading_normal);
+  [unroll] for (int i = 0; i < 7; ++i) surface.open_pbr.layers[i] = material.parameters[i];
+  surface.open_pbr.coat_normal = normalize(basis.ToLocal(mesh_normal));
+  if (material.parameters[7].x > 0.0) surface.open_pbr.layers[2].xyz = float3(1.0);
+  surface.entering = Entering(instance, normal, direction);
+  float ambient = 1.0;
+  if (media.count > 0) ambient = media.solids[media.count - 1].ior;
+  const float4 shape = material.parameters[5];
+  const float t = material.parameters[2].w * (1.0 - shape.y);
+  if (t > 0.0) {
+    float target;
+    surface.valid_boundary = OpenPbrBoundaryIndices(media, SceneSolid(hit.instance),
+        surface.entering, ambient, target);
+    surface.open_pbr.layers[5].w = target;
+  }
+  surface.bsdf = OpenPbrClosure(surface.open_pbr, basis.ToLocal(-direction), ambient);
+  surface.emission = SpectrumConstant(0.0);
+  surface.base_color = material.parameters[0].xyz * material.parameters[0].w;
+  surface.metallic = shape.y;
+  surface.roughness = shape.z;
+  surface.specular_roughness = shape.z;
+  surface.albedo = lerp(surface.base_color, material.parameters[2].xyz, t);
+  const float eta = OpenPbrSpecularEta(surface.open_pbr.layers[5].w / ambient,
+      material.parameters[1].w);
+  surface.specular_share = lerp(FresnelDielectric(1.0, eta), 1.0, shape.y);
+}
+
 // Surface hit reconstruction from the instance record and the geometry and
 // material it addresses. Interpolating the world-space corners keeps the
 // position on the triangle's plane.
-public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
+public SurfaceHit ReconstructHit(Hit hit, float3 direction, OpenPbrMedia media) {
   const InstanceRecord instance = path_constants.instances[hit.instance];
   const uint3 triangle = instance.triangles[hit.primitive];
   const float3 p0 = mul(instance.world_from_object,
@@ -1549,6 +1658,10 @@ public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
   const float3 p2 = mul(instance.world_from_object,
       float4(instance.positions[triangle.z], 1.0)).xyz;
   SurfaceHit surface;
+  surface.valid_boundary = true;
+  surface.entering = false;
+  [unroll] for (int i = 0; i < 7; ++i) surface.open_pbr.layers[i] = float4(0.0);
+  surface.open_pbr.coat_normal = float3(0, 0, 1);
   surface.position = p0 + hit.barycentrics.x * (p1 - p0) +
                      hit.barycentrics.y * (p2 - p0);
   const float3 normal = normalize(cross(p1 - p0, p2 - p0));
@@ -1567,6 +1680,10 @@ public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
     EvaluateStandardSurface(material, instance, hit, p1 - p0, p2 - p0, normal,
         direction, surface);
     break;
+  case kOpenPbrClosure:
+    EvaluateOpenPbr(material, instance, hit, p1 - p0, p2 - p0, normal,
+        direction, media, surface);
+    break;
   case kGltfPbr:
     EvaluateGltfPbr(material, instance, hit, p1 - p0, p2 - p0, direction,
         surface);
@@ -1578,6 +1695,10 @@ public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
     break;
   }
   return surface;
+}
+
+public SurfaceHit ReconstructHit(Hit hit, float3 direction) {
+  return ReconstructHit(hit, direction, SceneMedia(uint4(0)));
 }
 
 // Moves a ray origin off its surface along the normal, by an amount that

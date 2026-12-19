@@ -95,6 +95,7 @@ void UnpackLastPdf(uint word, inout PathState path) {
 PathState LoadPath(uint slot, uint depth) {
   PathState path;
   LoadRay(slot, path);
+  path.solids = LoadSection(kSolidSection, slot);
   const uint4 throughput = LoadSection(kThroughputSection, slot);
   path.throughput = UnpackSpectrum(throughput);
   UnpackLastPdf(throughput.w, path);
@@ -113,8 +114,9 @@ PathState LoadPath(uint slot, uint depth) {
 // gives it, so neither is stored for it.
 PathState LoadShadedPath(uint slot, uint depth) {
   PathState path;
+  path.solids = depth == 0 ? uint4(0) : LoadSection(kSolidSection, slot);
   path.ray.Origin =
-      depth != 0 && (SampleLights() || path_constants.analytic_count != 0)
+      depth != 0 && (path.solids.x != 0 || SampleLights() || path_constants.analytic_count != 0)
       ? asfloat(LoadSection(kOriginSection, slot)).xyz
       : float3(0.0);
   path.ray.TMin = 0.0;
@@ -140,6 +142,7 @@ PathState LoadShadedPath(uint slot, uint depth) {
 // What a path continues with: its ray, throughput, last density and flags,
 // radiance and random-number state.
 void StorePath(uint slot, PathState path) {
+  StoreSection(kSolidSection, slot, path.solids);
   StoreSection(kOriginSection, slot, Pack(path.ray.Origin, path.ray.TMin));
   StoreSection(kDirectionSection, slot,
       Pack(path.ray.Direction, path.ray.TMax));

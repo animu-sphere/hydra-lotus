@@ -69,11 +69,11 @@ every shading model shares (`texcoords`, `texcoord_fallback`, `opacity`,
 `opacity_texture`, `opacity_threshold`, `normal`, `normal_texture` and
 `base_color_primvar`), and a `surface` variant holding one model's
 parameters, whose index `Model()` returns as a `ShadingModel`.
-`UsdPreviewSurface` (`PreviewSurface`, reached through `Preview(material)`)
-and [MaterialX's glTF PBR](#gltf-pbr) (`GltfPbr`, through `Gltf(material)`)
-have parameters; the `StandardSurface` and `OpenPbr` tags are reserved, and
-the render world and the GPU scene reject a material that has one. A
-default `Material` is a default `UsdPreviewSurface`. Values are linear RGB,
+`UsdPreviewSurface` (`PreviewSurface`, reached through `Preview(material)`),
+[MaterialX's glTF PBR](#gltf-pbr) (`GltfPbr`, through `Gltf(material)`),
+[Standard Surface](#materialx-standard-surface) and [OpenPBR](#materialx-openpbr)
+each have their own parameters. A default `Material` is a default
+`UsdPreviewSurface`. Values are linear RGB,
 and `UsdPreviewSurface`'s fields and defaults are:
 
 | Field | Default | Range | Meaning |
@@ -375,7 +375,11 @@ empty plan records no GPU work.
   clearcoat; sheen colour and roughness; clearcoat roughness and `ior`. Standard Surface stores six colour and
   weight pairs (base, specular, transmission, sheen, coat and emission),
   ten other scalar inputs and the specular and coat reflectances at normal
-  incidence, computed in double precision. Its thin-wall flag is 1. The
+  incidence, computed in double precision. Its thin-wall flag is 1.
+  OpenPBR stores five colour and weight pairs (base, specular, transmission,
+  fuzz and coat), then base diffuse roughness, metalness, specular
+  roughness and IOR, fuzz roughness, coat roughness, IOR and darkening,
+  then transmission depth. The
   stride is the largest model's block. A binding
   table of 96-byte lookups follows the records in the same buffer, one per
   set mask bit, each material's in slot order: slot *k*'s lookup is binding
@@ -1345,6 +1349,12 @@ coat's normal maps to stay apart.
   dielectrics (roughness 0.2 and 1), coat, sheen and thin wall expect 1,
   and the conductor expects 0.99. The bound is five standard errors plus
   0.02 for the closure and table approximation.
+- **OpenPBR.** `renderer.path.openpbr_furnace` checks rough diffuse and a
+  coated dielectric/metal mixture under fuzz at three angles, with the
+  same bound as Standard Surface. `renderer.path.openpbr_glass` checks
+  two nested index-matched boxes under a white sky on both integrators.
+  Each medium contributes one scene unit of absorption. A rectangle
+  at their centre adds light after half a unit in each medium.
 - **Coated emission.** `renderer.material.standard_surface_emission`
   checks the radiance of a tilted plane at 0, 45 and 70 degrees with
   independent fallback lookups for strength and colour. A diffuse plane
@@ -1408,14 +1418,16 @@ compiled separately per kernel) that run before the scene render pass.
 
 - **Path state.** One slot per target pixel holds the path's ray,
   throughput, last sampling density, radiance, random-number state and the
-  hit its ray found between kernels, 80 bytes in five sections of 16-byte
-  entries (ray origin, ray direction, throughput, radiance with the
-  random-number state, hit), each an array over the slots, so a kernel
+  hit its ray found between kernels, plus the OpenPBR medium stack.
+  Six sections of 16-byte entries (ray origin, ray direction, throughput,
+  radiance with the random-number state, hit and four encoded instance
+  slots) use 96 bytes per pixel. Each is an array over the slots, so a kernel
   reads and writes only the sections it uses
   (`backend/vulkan/shaders/common/path_state.slang`). A slot's pixel is
   the slot itself and a queued path's depth is its bounce, so neither is
-  stored; nor are the path flags, which no transport step sets yet, or the
-  hit distance, which shading does not read. A camera path's throughput
+  stored. The last density shares its word with the path flag. Shading
+  computes segment length from the reconstructed hit and the ray origin.
+  A camera path's throughput
   and last density are not stored either: shading at bounce 0 takes them
   from the path's start. When a path ends, its radiance entry becomes its
   sample in the accumulation's form, the radiance and a weight of 1; a
@@ -2364,7 +2376,7 @@ set, and its fallback, clamped, is the constant on a mesh without that set.
 On other inputs it is a connection like any other.
 A `UsdUVTexture` without a file is a lookup whose key names no image, which
 returns its fallback. A surface shader other than these, the
-[Standard Surface](#materialx-standard-surface) and
+[Standard Surface](#materialx-standard-surface), [OpenPBR](#materialx-openpbr) and
 [glTF PBR](#materialx-gltf-pbr), or a network without a
 surface, warns and leaves the default material.
 Texture-driven `ior` and `opacityThreshold`, which the specification makes
@@ -2416,8 +2428,32 @@ Beside those above:
 | `specular_rotation`, `tangent`; `subsurface_*`, `sheen_*`, `coat_*` and `thin_film_IOR` | Without effect while their lobe's weight is 0; that weight's diagnostic stands for them otherwise |
 | A parameter or connection the definition does not name | `UnknownInput` |
 
-Other MaterialX surfaces, OpenPBR's included, raise `UnsupportedSurface`
-and leave the default material.
+#### MaterialX OpenPBR
+
+`ND_open_pbr_surface_surfaceshader` 1.1.1 translates to `Lotus::OpenPbr`.
+The [layer model](../design/OPENPBR.md) reads constant colours and weights
+for base, specular, transmission, fuzz and coat. It also reads
+`base_diffuse_roughness`, `base_metalness`, `specular_roughness`,
+`specular_ior`, `transmission_depth`, `fuzz_roughness`, `coat_roughness`,
+`coat_ior` and `coat_darkening`. Colours, roughnesses, metalness,
+darkening and weights are in [0, 1] except that specular weight can
+exceed 1. Both indices are at least 1 and depth is nonnegative.
+
+Graphs may fold to constants. Only `geometry_opacity` and
+`geometry_normal` accept lookups through the shared geometry inputs.
+The coat uses the mesh normal. Other lookups on supported parameters
+leave their defaults and produce a diagnostic. Thin walls, anisotropy,
+scattering, dispersion, subsurface, thin film, separate coat normal maps
+and emission are unsupported.
+
+Start in vacuum and use one instance per closed solid with consistent
+outward winding. Both integrators track up to four strictly nested solids.
+Invalid boundary sequences and overflow on transmission end the path.
+Overlapping solids, camera starts inside a solid and priority resolution
+are unsupported. Keep transmissive boundaries fully covered.
+
+Other unsupported MaterialX surfaces raise `UnsupportedSurface` and leave
+the default material.
 
 #### MaterialX glTF PBR
 

@@ -73,6 +73,33 @@ void AddPlacement(std::vector<InputDef>& inputs, double order) {
   inputs.push_back(Text("filtertype", "linear"));
 }
 
+// ND_open_pbr_surface_surfaceshader 1.1.1.
+std::vector<InputDef> OpenPbrInputs() {
+  const auto f = [](const char* name, double value) {
+    return Uniform(name, Type::Float, value);
+  };
+  const auto c = [](const char* name, double value) {
+    return Uniform(name, Type::Color3, value);
+  };
+  return {f("base_weight", 1), c("base_color", 0.8), f("base_diffuse_roughness", 0),
+      f("base_metalness", 0), f("specular_weight", 1), c("specular_color", 1),
+      f("specular_roughness", 0.3), f("specular_ior", 1.5),
+      f("specular_roughness_anisotropy", 0), f("transmission_weight", 0),
+      c("transmission_color", 1), f("transmission_depth", 0),
+      c("transmission_scatter", 0), f("transmission_scatter_anisotropy", 0),
+      f("transmission_dispersion_scale", 0), f("transmission_dispersion_abbe_number", 20),
+      f("subsurface_weight", 0), c("subsurface_color", 0.8), f("subsurface_radius", 1),
+      Components("subsurface_radius_scale", Type::Color3, {1, 0.5, 0.25, 0}),
+      f("subsurface_scatter_anisotropy", 0), f("fuzz_weight", 0), c("fuzz_color", 1),
+      f("fuzz_roughness", 0.5), f("coat_weight", 0), c("coat_color", 1),
+      f("coat_roughness", 0), f("coat_roughness_anisotropy", 0), f("coat_ior", 1.6),
+      f("coat_darkening", 1), f("thin_film_weight", 0), f("thin_film_thickness", 0.5),
+      f("thin_film_ior", 1.4), f("emission_luminance", 0), c("emission_color", 1),
+      f("geometry_opacity", 1), Uniform("geometry_thin_walled", Type::Boolean, 0),
+      Unbound("geometry_normal", Type::Vector3), Unbound("geometry_coat_normal", Type::Vector3),
+      Unbound("geometry_tangent", Type::Vector3), Unbound("geometry_coat_tangent", Type::Vector3)};
+}
+
 // ND_standard_surface_surfaceshader 1.0.1.
 std::vector<InputDef> StandardSurfaceInputs() {
   const auto f = [](const char* name, double value) {
@@ -132,6 +159,8 @@ std::vector<NodeDef> BuildNodeDefs() {
   };
   add("ND_standard_surface_surfaceshader", Family::Surface, Type::Float,
       StandardSurfaceInputs());
+  add("ND_open_pbr_surface_surfaceshader", Family::Surface, Type::Float,
+      OpenPbrInputs());
   add("ND_gltf_pbr_surfaceshader", Family::Surface, Type::Float,
       GltfPbrInputs());
 

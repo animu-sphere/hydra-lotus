@@ -213,8 +213,10 @@ round-trip tests keep their shape.
 
 ```text
 switch (record.model)
-  UsdPreviewSurface → EvaluatePreview(record, hit) → SurfaceBsdf (today's)
-  GltfPbr | StandardSurface | OpenPbr → reserved until their tasks
+  UsdPreviewSurface → EvaluatePreview → preview closure
+  GltfPbr → EvaluateGltfPbr → composed closure
+  StandardSurface → EvaluateStandardSurface → composed closure
+  OpenPbr → EvaluateOpenPbr → composed closure
 ```
 
 Each model has its own parameter evaluation (its slots, defaults and
