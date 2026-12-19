@@ -1132,6 +1132,18 @@ float CoatedRoughness(double base, double coat, double weight) {
   return float((1 - weight) * base + weight * std::min(1.0, covered));
 }
 
+// Integrate from the inside, including the interval of total reflection.
+double InternalCoatAverage(double eta) {
+  const double critical = std::sqrt(std::max(0.0, 1 - 1 / (eta * eta)));
+  const double step = (1 - critical) / 65536;
+  double result = critical * critical;
+  for (int i = 0; i < 65536; ++i) {
+    const double mu = critical + (i + 0.5) * step;
+    result += 2 * mu * FresnelExact(mu, 1 / eta) * step;
+  }
+  return result;
+}
+
 int CheckOpenPbrCoat() {
   // Index match isolates absorption. At normal incidence a round trip
   // must recover coat_color, including zero and unit transmittance.
@@ -1147,21 +1159,48 @@ int CheckOpenPbrCoat() {
     }
   }
 
+  // A smooth coat over Lambert leaves only the darkened diffuse term
+  // away from the mirror direction. Include a denser ambient medium.
+  for (float eta : {0.75f, 1.5f}) {
+    lotus::Program lambert;
+    lambert.GlossyDiffuse(color, 0.8f, 0, kWhite, 0, 0, 1.5f,
+        lotus::kShadingNormal, {1, kWhite, 0, eta});
+    const auto f = EvaluateCode(lambert.Code(), WoOf(1), Vec3{-0.8, 0, 0.6});
+    const double internal = InternalCoatAverage(eta);
+    for (int k = 0; k < 3; ++k) {
+      const double rho = 0.8 * color[k];
+      const double expected = 0.6 / kPi * (1 - FresnelExact(1, eta)) *
+          rho * (1 - internal) / (1 - rho * internal);
+      if (!(std::abs(f.value[k] - expected) < 1e-6)) {
+        std::fprintf(stderr, "OpenPBR darkening eta %g channel %d: %g vs %g\n",
+            eta, k, f.value[k], expected);
+        return 1;
+      }
+    }
+  }
+
   // Compare the compact closure with an explicit mix of bare and coated
   // slabs. Both branches share the effective base IOR and roughness.
   struct Case {
     float weight, ambient, coat, expected_eta;
     float roughness = 0.35f;
+    float darkening = 1;
   };
   for (const Case c : {Case{0, 1, 2, 1.5f}, Case{0.5f, 1, 2, 1.125f},
            Case{1, 1, 1.5f, 1}, Case{1, 1, 2, 0.75f},
-           Case{1, 1, 2, 0.75f, 0}, Case{0.5f, 1, 2, 1.125f, 1},
+           Case{1, 1, 2, 0.75f, 0}, Case{0.5f, 1, 2, 1.125f, 1, 0.4f},
+           Case{1, 1, 2, 0.75f, 0.35f, 0},
            Case{0.5f, 1.25f, 1.25f, 1.2f}, Case{0.5f, 1.25f, 1.5f, 1.1f}}) {
     const Normal n = Tilted(12);
     lotus::Program slab;
     slab.GlossyDiffuse(kTint, 1, 0.8f, kWhite, 1, 0.5f, 1.5f,
-        lotus::kShadingNormal, {c.weight, kTint, c.roughness, c.coat, n}, c.ambient);
+        lotus::kShadingNormal, {c.weight, kTint, c.roughness, c.coat, n,
+            c.darkening}, c.ambient);
     Piece bare = Eon(kTint, 0.8f);
+    const auto diffuse = AlbedoOf(bare.program.Code(), WoOf(1));
+    const double eta = double(c.coat) / c.ambient;
+    const double average = InternalCoatAverage(eta);
+    const double f0 = FresnelExact(1, c.expected_eta);
     if (c.expected_eta != 1) {
       const float r = c.coat == c.ambient ? 0.5f :
           CoatedRoughness(0.5, c.roughness, c.weight);
@@ -1183,9 +1222,14 @@ int CheckOpenPbrCoat() {
       };
       const double outgoing = distance(wo[0], wo[2]);
       const double path = outgoing + distance(wi.x, wi.z);
-      Rgb tint{};
+      const double smooth = FresnelExact(wo[0] * n[0] + wo[2] * n[2], eta);
+      const double internal = average + (smooth - average) * 0.5 * f0;
+      Rgb tint{}, dark{};
       for (int k = 0; k < 3; ++k) {
-        tint[k] = float(std::pow(kTint[k], path / 2));
+        const double rho = f0 + (1 - f0) * diffuse[k];
+        const double delta = (1 - internal) / (1 - rho * internal);
+        dark[k] = float(1 + c.darkening * (delta - 1));
+        tint[k] = dark[k] * float(std::pow(kTint[k], path / 2));
       }
       Piece coated = bare;
       coated.program.Scale(tint);
@@ -1202,7 +1246,7 @@ int CheckOpenPbrCoat() {
       Rgb scale{};
       for (int k = 0; k < 3; ++k) {
         scale[k] = 1 - c.weight +
-            c.weight * float(std::pow(kTint[k], outgoing)) * (1 - a);
+            c.weight * dark[k] * float(std::pow(kTint[k], outgoing)) * (1 - a);
       }
       Piece compact = bare;
       compact.program.Scale(scale);
@@ -1516,6 +1560,10 @@ std::vector<Composed> ComposedGrid() {
     coated.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.8f,
         lotus::kShadingNormal, {0.5f, kTint, r, 1.5f});
     add("absorbing-coat", text, coated, Energy::kBound, kBoundTolerance, false);
+    coated.program = lotus::Program{};
+    coated.program.GlossyDiffuse(kTint, 0.8f, r, kTint, 1, 0.3f, 1.8f,
+        lotus::kShadingNormal, {0.5f, kTint, r, 1.5f});
+    add("darkened-coat", text, coated, Energy::kBound, kBoundTolerance, false);
   }
 
   // The sheen alone, and over a white base. Its roughness is the lobe's
