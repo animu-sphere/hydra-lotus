@@ -46,9 +46,13 @@ static const float kSelectionFloor = 0.05;
 // The absorption of a layer above a lobe (section 5.4): its transmittance
 // T raised to the path length through it, 1 / mu_o + 1 / mu_i, with mu the
 // cosines refracted into the layer about its normal. Symmetric in wo and
-// wi, and at most 1.
+// wi for fixed builder weights, and at most 1.
 public struct Attenuation {
   public bool active;
+  // Partial coverage leaves a bare contribution and scales the absorbed
+  // contribution by coverage times the interface throughput.
+  public float bare;
+  public Spectrum covered;
   public Spectrum transmittance;
   public float3 normal;
   // The layer's index relative to its surroundings.
@@ -87,6 +91,8 @@ public ComposedClosure ComposedEmpty() {
     closure.weights[k] = SpectrumConstant(0.0);
     closure.probabilities[k] = 0.0;
     closure.attenuations[k].active = false;
+    closure.attenuations[k].bare = 0.0;
+    closure.attenuations[k].covered = SpectrumConstant(1.0);
     closure.attenuations[k].transmittance = SpectrumConstant(1.0);
     closure.attenuations[k].normal = float3(0.0, 0.0, 1.0);
     closure.attenuations[k].eta = 1.0;
@@ -118,8 +124,9 @@ public Spectrum AttenuationFactor(Attenuation attenuation, float3 wo,
   if (!attenuation.active) {
     return SpectrumConstant(1.0);
   }
-  return SpectrumPow(attenuation.transmittance,
-      PathLength(attenuation, wo) + PathLength(attenuation, wi));
+  return SpectrumConstant(attenuation.bare) + attenuation.covered *
+      SpectrumPow(attenuation.transmittance,
+          PathLength(attenuation, wo) + PathLength(attenuation, wi));
 #else
   return SpectrumConstant(1.0);
 #endif
@@ -355,14 +362,23 @@ public void ComposedLayerScalar(inout ComposedBuilder builder, uint begin,
 // Attaches a layer's absorption (section 5.4) to lobes [begin, end),
 // replacing any they had: a lobe has at most one.
 public void ComposedAttenuate(inout ComposedBuilder builder, uint begin,
-    uint end, Spectrum transmittance, float3 normal, float eta) {
+    uint end, Spectrum transmittance, float3 normal, float eta,
+    float bare, Spectrum covered) {
   for (uint k = begin; k < min(end, builder.closure.count); ++k) {
     builder.closure.attenuations[k].active = true;
+    builder.closure.attenuations[k].bare = bare;
+    builder.closure.attenuations[k].covered = covered;
     builder.closure.attenuations[k].transmittance =
         SpectrumSaturate(transmittance);
     builder.closure.attenuations[k].normal = normal;
     builder.closure.attenuations[k].eta = eta;
   }
+}
+
+public void ComposedAttenuate(inout ComposedBuilder builder, uint begin,
+    uint end, Spectrum transmittance, float3 normal, float eta) {
+  ComposedAttenuate(builder, begin, end, transmittance, normal, eta,
+      0.0, SpectrumConstant(1.0));
 }
 
 // The finished closure, with its selection probabilities (section 5.5):

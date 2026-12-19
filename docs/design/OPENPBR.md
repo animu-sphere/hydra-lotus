@@ -118,21 +118,27 @@ At c = a skip roughening because the outer interface is absent.
 Let G be untinted compensated GGX reflection with ratio c/a, its own
 normal and alpha equal to squared coat roughness. For its directional
 albedo A and normal-incidence round-trip transmittance C = `coat_color`,
-use the weighted layer
+use the weighted layer with [view-dependent absorption](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/view-dependentabsorption).
+Let μ be the cosine about the coat normal for each direction. Use
+the refracted path lengths from [layer attenuation](LAYERED_BSDF.md#54-attenuation).
 
 ```text
-w G + ((1 − w) + w C (1 − A)) glossy_diffuse
+L(μ) = 1 / sqrt(max(1e-8, 1 − (a/c)² (1 − μ²)))
+B = C^((L(μi) + L(μo)) / 2)
+w G + ((1 − w) + w B (1 − A)) glossy_diffuse
 ```
 
 Compute A before scaling G. At c = a omit G and retain absorption.
-Fuzz attenuates the entire result. This approximation takes C as
-constant. Angular absorption,
-internal reflection darkening and refraction through the coat remain
-open.
+Fuzz attenuates the entire result. For sampling probabilities estimate
+B with both directions set to the outgoing direction. The CPU probe
+enables full attenuation. Closures built without `LOTUS_COMPOSED_FULL`
+retain B = C. Internal reflection darkening and refraction of the
+directions used to evaluate the base remain open.
 
 The probe compares values with an explicit mixture of covered and
 uncovered slabs, including a tilted coat, non-air surroundings and
 index matches, a smooth coat and saturation at partial coverage.
 The PDF reference combines the two base weights before
-applying the per-lobe selection floor. White furnace and sampling checks exercise fuzz above
-a half-covered white base with both GGX lobes active.
+applying the per-lobe selection floor. Check the normal-incidence tint,
+the energy bound and sampling with an absorbing coat, and a white
+furnace with fuzz above a half-covered base with both GGX lobes active.
