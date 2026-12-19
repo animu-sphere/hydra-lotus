@@ -903,7 +903,24 @@ bool ValidMaterial(const SceneMaterial& entry) {
     return ValidGltfPbr(*gltf);
   }
   if (const auto* m = std::get_if<OpenPbr>(&entry.material.surface)) {
-    return ValidOpenPbrConstants(*m);
+    return ValidOpenPbrConstants(*m) &&
+           ValidTextureInput(m->base_weight_texture, false) &&
+           ValidTextureInput(m->base_color_texture, true) &&
+           ValidTextureInput(m->base_diffuse_roughness_texture, false) &&
+           ValidTextureInput(m->base_metalness_texture, false) &&
+           ValidTextureInput(m->specular_weight_texture, false) &&
+           ValidTextureInput(m->specular_color_texture, true) &&
+           ValidTextureInput(m->specular_roughness_texture, false) &&
+           ValidTextureInput(m->transmission_weight_texture, false) &&
+           ValidTextureInput(m->transmission_color_texture, true) &&
+           ValidTextureInput(m->fuzz_weight_texture, false) &&
+           ValidTextureInput(m->fuzz_color_texture, true) &&
+           ValidTextureInput(m->fuzz_roughness_texture, false) &&
+           ValidTextureInput(m->coat_weight_texture, false) &&
+           ValidTextureInput(m->coat_color_texture, true) &&
+           ValidTextureInput(m->coat_roughness_texture, false) &&
+           ValidTextureInput(m->coat_normal_texture, true) &&
+           ValidTextureInput(m->coat_darkening_texture, false);
   }
   if (const auto* m = std::get_if<StandardSurface>(&entry.material.surface)) {
     return ValidStandardConstants(*m) &&

@@ -106,6 +106,12 @@ int main() try {
     edit(invalid.surface.emplace<Lotus::OpenPbr>());
     Reject([&] { world.SetMaterial("/paint", invalid); });
   };
+  reject_open_pbr([](auto& m) {
+    m.transmission_depth = 1;
+    m.transmission_color_texture.emplace().texture = "/tint";
+  });
+  reject_open_pbr([](auto& m) { m.coat_normal_texture.emplace().channel = 1; });
+  reject_open_pbr([](auto& m) { m.fuzz_weight_texture.emplace().channel = 4; });
   reject_open_pbr([](auto& m) { m.specular_ior = 0.9F; });
   reject_open_pbr([](auto& m) { m.coat_darkening = -0.1F; });
   reject_open_pbr([](auto& m) { m.fuzz_color[2] = 1.1F; });

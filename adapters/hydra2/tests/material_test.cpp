@@ -545,6 +545,32 @@ void TranslatorCases() {
                 Tokens({"geometry_thin_walled"}),
       "OpenPBR parameters or unsupported feature diagnostics changed");
 
+  auto mapped = StandardSurface({},
+      {{"Tint", "ND_image_color3", {{TfToken("file"), VtValue(SdfAssetPath("tint.png"))}}},
+          {"Weight", "ND_image_float", {{TfToken("file"), VtValue(SdfAssetPath("weight.png"))}}},
+          {"Bumps", "ND_image_vector3", {{TfToken("file"), VtValue(SdfAssetPath("coat.png"))}}},
+          {"Normal", "ND_normalmap_vector2", {}}},
+      {{"Tint", "out", "Surface", "base_color"},
+          {"Tint", "out", "Surface", "transmission_color"},
+          {"Weight", "out", "Surface", "fuzz_weight"},
+          {"Bumps", "out", "Normal", "in"},
+          {"Normal", "out", "Surface", "geometry_coat_normal"}});
+  auto& terminal = mapped.map[HdMaterialTerminalTokens->surface].nodes.back();
+  terminal.identifier = open;
+  translation = HdLotusTranslateMaterial(mapped);
+  const auto& mapped_pbr = std::get<Lotus::OpenPbr>(translation.material.surface);
+  Check(translation.diagnostics.empty() && mapped_pbr.base_color_texture &&
+            mapped_pbr.transmission_color_texture == mapped_pbr.base_color_texture &&
+            mapped_pbr.fuzz_weight_texture && mapped_pbr.coat_normal_texture &&
+            !translation.material.geometry.normal_texture,
+      "OpenPBR texture or independent coat normal lost");
+  terminal.parameters[TfToken("transmission_depth")] = VtValue(1.0F);
+  translation = HdLotusTranslateMaterial(mapped);
+  Check(!std::get<Lotus::OpenPbr>(translation.material.surface).transmission_color_texture &&
+            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
+                Tokens({"transmission_color"}),
+      "OpenPBR accepted a texture for homogeneous absorption");
+
   translation = HdLotusTranslateMaterial(
       Surface(TfToken("ND_unknown_surfaceshader"), {}));
   Check(translation.diagnostics.size() == 1 &&

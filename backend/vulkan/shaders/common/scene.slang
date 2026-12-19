@@ -99,6 +99,7 @@ static const uint kStandardCoatSlot = 14;
 static const uint kStandardCoatColorSlot = 15;
 static const uint kStandardCoatRoughnessSlot = 16;
 static const uint kStandardCoatNormalSlot = 17;
+static const uint kOpenPbrCoatDarkeningSlot = 18;
 static const uint kStandardEmissionSlot = 18;
 static const uint kStandardEmissionColorSlot = 19;
 static const uint kMaterialFlagShift = 8;
@@ -1609,24 +1610,56 @@ void EvaluateOpenPbr(MaterialRecord material, InstanceRecord instance, Hit hit,
     float3 edge1, float3 edge2, float3 normal, float3 direction,
     OpenPbrMedia media, inout SurfaceHit surface) {
   const float3 mesh_normal = surface.shading_normal;
+  const float2 st = HitTexcoords(instance, material, hit);
   const TextureInputRecord map = MaterialInput(material, kNormalSlot);
   float3 tangent = material.geometry_normal.xyz;
   if (map.mode != kConstantInput) {
-    tangent = clamp(Lookup(map, HitTexcoords(instance, material, hit)).xyz, -1.0, 1.0);
+    tangent = clamp(Lookup(map, st).xyz, -1.0, 1.0);
   }
   if (any(tangent != float3(0, 0, 1))) {
     surface.shading_normal = MappedNormal(tangent,
         TangentFrame(instance, map, hit, edge1, edge2, mesh_normal), surface.normal, direction);
   }
   const ShadingFrame basis = MakeShadingFrame(surface.shading_normal);
-  [unroll] for (int i = 0; i < 7; ++i) surface.open_pbr.layers[i] = material.parameters[i];
-  surface.open_pbr.coat_normal = normalize(basis.ToLocal(mesh_normal));
-  if (material.parameters[7].x > 0.0) surface.open_pbr.layers[2].xyz = float3(1.0);
+  OpenPbrTerms terms;
+  [unroll] for (int i = 0; i < 7; ++i) terms.layers[i] = material.parameters[i];
+  terms.layers[0].w = UnitScalar(material, kStandardBaseSlot, st, terms.layers[0].w);
+  terms.layers[0].xyz = UnitColor(material, kStandardBaseColorSlot, st, terms.layers[0].xyz);
+  terms.layers[5].x = UnitScalar(material, kStandardDiffuseRoughnessSlot, st, terms.layers[5].x);
+  terms.layers[5].y = UnitScalar(material, kStandardMetalnessSlot, st, terms.layers[5].y);
+  if (Textured(material, 1u << kStandardSpecularSlot)) {
+    const TextureInputRecord weight = MaterialInput(material, kStandardSpecularSlot);
+    terms.layers[1].w = max(0.0, Lookup(weight, st)[weight.channel]);
+  }
+  terms.layers[1].xyz = UnitColor(material, kStandardSpecularColorSlot, st, terms.layers[1].xyz);
+  terms.layers[5].z = UnitScalar(material, kStandardSpecularRoughnessSlot, st, terms.layers[5].z);
+  terms.layers[2].w = UnitScalar(material, kStandardTransmissionSlot, st, terms.layers[2].w);
+  terms.layers[2].xyz = UnitColor(material, kStandardTransmissionColorSlot, st, terms.layers[2].xyz);
+  terms.layers[3].w = UnitScalar(material, kStandardSheenSlot, st, terms.layers[3].w);
+  terms.layers[3].xyz = UnitColor(material, kStandardSheenColorSlot, st, terms.layers[3].xyz);
+  terms.layers[6].x = UnitScalar(material, kStandardSheenRoughnessSlot, st, terms.layers[6].x);
+  terms.layers[4].w = UnitScalar(material, kStandardCoatSlot, st, terms.layers[4].w);
+  terms.layers[4].xyz = UnitColor(material, kStandardCoatColorSlot, st, terms.layers[4].xyz);
+  terms.layers[6].y = UnitScalar(material, kStandardCoatRoughnessSlot, st, terms.layers[6].y);
+  terms.layers[6].w = UnitScalar(material, kOpenPbrCoatDarkeningSlot, st, terms.layers[6].w);
+  float3 coat_normal = mesh_normal;
+  if (terms.layers[4].w > 0.0 && Textured(material, 1u << kStandardCoatNormalSlot)) {
+    const TextureInputRecord coat_map = MaterialInput(material, kStandardCoatNormalSlot);
+    const float3 coat_tangent = clamp(Lookup(coat_map, st).xyz, -1.0, 1.0);
+    if (any(coat_tangent != float3(0, 0, 1))) {
+      coat_normal = MappedNormal(coat_tangent,
+          TangentFrame(instance, coat_map, hit, edge1, edge2, mesh_normal), surface.normal, direction);
+    }
+  }
+  terms.coat_normal = normalize(basis.ToLocal(coat_normal));
+  const float3 transmission_color = terms.layers[2].xyz;
+  if (material.parameters[7].x > 0.0) terms.layers[2].xyz = float3(1.0);
+  surface.open_pbr = terms;
   surface.entering = Entering(instance, normal, direction);
   float ambient = 1.0;
   if (media.count > 0) ambient = media.solids[media.count - 1].ior;
-  const float4 shape = material.parameters[5];
-  const float t = material.parameters[2].w * (1.0 - shape.y);
+  const float4 shape = terms.layers[5];
+  const float t = terms.layers[2].w * (1.0 - shape.y);
   if (t > 0.0) {
     float target;
     surface.valid_boundary = OpenPbrBoundaryIndices(media, SceneSolid(hit.instance),
@@ -1635,13 +1668,13 @@ void EvaluateOpenPbr(MaterialRecord material, InstanceRecord instance, Hit hit,
   }
   surface.bsdf = OpenPbrClosure(surface.open_pbr, basis.ToLocal(-direction), ambient);
   surface.emission = SpectrumConstant(0.0);
-  surface.base_color = material.parameters[0].xyz * material.parameters[0].w;
+  surface.base_color = terms.layers[0].xyz * terms.layers[0].w;
   surface.metallic = shape.y;
   surface.roughness = shape.z;
   surface.specular_roughness = shape.z;
-  surface.albedo = lerp(surface.base_color, material.parameters[2].xyz, t);
+  surface.albedo = lerp(surface.base_color, transmission_color, t);
   const float eta = OpenPbrSpecularEta(surface.open_pbr.layers[5].w / ambient,
-      material.parameters[1].w);
+      terms.layers[1].w);
   surface.specular_share = lerp(FresnelDielectric(1.0, eta), 1.0, shape.y);
 }
 

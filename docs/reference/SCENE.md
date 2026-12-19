@@ -1333,6 +1333,11 @@ Its negative control exchanges CoatRough's `clearcoat` and
 GlassTinted's material, Diagnosed to be Coat's, and the base's and the
 coat's normal maps to stay apart.
 
+**`material-openpbr-v1`** compares [five spheres and five textured
+cards](../design/OPENPBR.md#textured-surfaces). The negative control
+removes the independent coat normal map from CoatNormal. The other
+objects keep their original materials.
+
 - **glTF PBR furnace.** `renderer.path.gltf_furnace` renders a white glTF
   PBR plane in a white constant environment through an orthographic
   camera, at view cosines 1, 0.5 and 0.125, under both integrators with
@@ -2431,7 +2436,7 @@ Beside those above:
 #### MaterialX OpenPBR
 
 `ND_open_pbr_surface_surfaceshader` 1.1.1 translates to `Lotus::OpenPbr`.
-The [layer model](../design/OPENPBR.md) reads constant colours and weights
+The [layer model](../design/OPENPBR.md) reads colours and weights
 for base, specular, transmission, fuzz and coat. It also reads
 `base_diffuse_roughness`, `base_metalness`, `specular_roughness`,
 `specular_ior`, `transmission_depth`, `fuzz_roughness`, `coat_roughness`,
@@ -2439,11 +2444,18 @@ for base, specular, transmission, fuzz and coat. It also reads
 darkening and weights are in [0, 1] except that specular weight can
 exceed 1. Both indices are at least 1 and depth is nonnegative.
 
-Graphs may fold to constants. Only `geometry_opacity` and
-`geometry_normal` accept lookups through the shared geometry inputs.
-The coat uses the mesh normal. Other lookups on supported parameters
-leave their defaults and produce a diagnostic. Thin walls, anisotropy,
-scattering, dispersion, subsurface, thin film, separate coat normal maps
+Graphs may fold to constants or supply texture lookups for colours,
+weights, roughnesses, metalness, coat darkening and geometry opacity.
+A lookup replaces the constant. The two indices and transmission depth
+remain constant. At zero depth a transmission colour map tints the
+interface. At positive depth the colour defines homogeneous absorption
+inside the solid, so Hydra diagnoses a connected image and keeps white.
+The scene API rejects a transmission colour map with positive depth.
+
+`geometry_normal` and `geometry_coat_normal` accept independent normal
+maps. Each uses its own transformed texture coordinates and the mesh
+normal. An unmapped coat keeps the mesh normal even on a mapped base.
+Thin walls, anisotropy, scattering, dispersion, subsurface, thin film
 and emission are unsupported.
 
 Start in vacuum and use one instance per closed solid with consistent

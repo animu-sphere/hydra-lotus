@@ -66,6 +66,10 @@ python scripts/material_fixtures.py write
 build/cy2026-windows-x86_64-py313-core/adapters/headless/lotus-headless --write-material-reference validation/reference
 ```
 
+To regenerate only one mean and variance pair, append its fixture ID
+after the directory, for example `material-openpbr-v1`. An unknown ID
+fails without writing any material references.
+
 ## Test tiers
 
 Every CTest carries one [tier](../design/TEST_POLICY.md#2-tiers) label:

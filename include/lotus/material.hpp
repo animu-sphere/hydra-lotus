@@ -277,7 +277,7 @@ struct StandardSurface {
          std::all_of(m.emission_color.value.begin(), m.emission_color.value.end(), nonnegative);
 }
 
-// MaterialX OpenPBR Surface 1.1.1, constant isotropic inputs.
+// MaterialX OpenPBR Surface 1.1.1, isotropic inputs.
 struct OpenPbr {
   std::array<float, 3> base_color{0.8F, 0.8F, 0.8F};
   float base_weight = 1.0F;
@@ -299,10 +299,29 @@ struct OpenPbr {
   float coat_darkening = 1.0F;
   float transmission_depth = 0.0F;
 
+  std::optional<TextureInput> base_weight_texture;
+  std::optional<TextureInput> base_color_texture;
+  std::optional<TextureInput> base_diffuse_roughness_texture;
+  std::optional<TextureInput> base_metalness_texture;
+  std::optional<TextureInput> specular_weight_texture;
+  std::optional<TextureInput> specular_color_texture;
+  std::optional<TextureInput> specular_roughness_texture;
+  std::optional<TextureInput> transmission_weight_texture;
+  std::optional<TextureInput> transmission_color_texture;
+  std::optional<TextureInput> fuzz_weight_texture;
+  std::optional<TextureInput> fuzz_color_texture;
+  std::optional<TextureInput> fuzz_roughness_texture;
+  std::optional<TextureInput> coat_weight_texture;
+  std::optional<TextureInput> coat_color_texture;
+  std::optional<TextureInput> coat_roughness_texture;
+  std::optional<TextureInput> coat_normal_texture;
+  std::optional<TextureInput> coat_darkening_texture;
+
   bool operator==(const OpenPbr&) const = default;
 };
 
 [[nodiscard]] inline bool ValidOpenPbrConstants(const OpenPbr& m) {
+  if (m.transmission_depth > 0 && m.transmission_color_texture) return false;
   const auto unit = [](float x) { return x >= 0.0F && x <= 1.0F; };
   const auto color = [&](const auto& rgb) {
     return std::all_of(rgb.begin(), rgb.end(), unit);
@@ -429,6 +448,30 @@ inline void BindStandardTextures(Surface& surface, Slots& inputs) {
   inputs[kStandardEmissionColorSlot] = &surface.emission_color.texture;
 }
 
+// OpenPBR shares Standard Surface slots, with fuzz in the sheen slots.
+inline constexpr std::size_t kOpenPbrCoatDarkeningSlot = 18;
+
+template <class Surface, class Slots>
+inline void BindOpenPbrTextures(Surface& surface, Slots& inputs) {
+  inputs[kStandardBaseSlot] = &surface.base_weight_texture;
+  inputs[kStandardBaseColorSlot] = &surface.base_color_texture;
+  inputs[kStandardDiffuseRoughnessSlot] = &surface.base_diffuse_roughness_texture;
+  inputs[kStandardMetalnessSlot] = &surface.base_metalness_texture;
+  inputs[kStandardSpecularSlot] = &surface.specular_weight_texture;
+  inputs[kStandardSpecularColorSlot] = &surface.specular_color_texture;
+  inputs[kStandardSpecularRoughnessSlot] = &surface.specular_roughness_texture;
+  inputs[kStandardTransmissionSlot] = &surface.transmission_weight_texture;
+  inputs[kStandardTransmissionColorSlot] = &surface.transmission_color_texture;
+  inputs[kStandardSheenSlot] = &surface.fuzz_weight_texture;
+  inputs[kStandardSheenColorSlot] = &surface.fuzz_color_texture;
+  inputs[kStandardSheenRoughnessSlot] = &surface.fuzz_roughness_texture;
+  inputs[kStandardCoatSlot] = &surface.coat_weight_texture;
+  inputs[kStandardCoatColorSlot] = &surface.coat_color_texture;
+  inputs[kStandardCoatRoughnessSlot] = &surface.coat_roughness_texture;
+  inputs[kStandardCoatNormalSlot] = &surface.coat_normal_texture;
+  inputs[kOpenPbrCoatDarkeningSlot] = &surface.coat_darkening_texture;
+}
+
 // A material's texture inputs in slot order. A slot the model does not have
 // is an empty input.
 [[nodiscard]] inline std::array<const std::optional<TextureInput>*,
@@ -462,6 +505,8 @@ TextureInputs(const Material& material) {
   } else if (const auto* standard =
                  std::get_if<StandardSurface>(&material.surface)) {
     BindStandardTextures(*standard, inputs);
+  } else if (const auto* open = std::get_if<OpenPbr>(&material.surface)) {
+    BindOpenPbrTextures(*open, inputs);
   }
   return inputs;
 }
@@ -495,6 +540,8 @@ MutableTextureInputs(Material& material) {
   } else if (auto* standard =
                  std::get_if<StandardSurface>(&material.surface)) {
     BindStandardTextures(*standard, inputs);
+  } else if (auto* open = std::get_if<OpenPbr>(&material.surface)) {
+    BindOpenPbrTextures(*open, inputs);
   }
   return inputs;
 }
