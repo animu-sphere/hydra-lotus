@@ -21,8 +21,8 @@ void LotusProbeComposedEvaluate(float* program, float* tables, float* wo,
     float* wi, float* result);
 std::int32_t LotusProbeComposedSample(float* program, float* tables, float* wo,
     float* u, float* result);
-void LotusProbeOpenPbrSegment(float* current, float* interior,
-    std::int32_t entering, std::int32_t transmitted, float distance, float* result);
+std::int32_t LotusProbeOpenPbrPath(float* hits, std::int32_t count,
+    float* tables, float* result);
 void LotusProbeComposedAlbedo(float* program, float* tables, float* wo,
     float* result);
 void LotusProbeAlbedoLayout(std::int32_t* result);

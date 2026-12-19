@@ -39,14 +39,40 @@ OpenPbrMedium LoadMedium(float* data) {
   return medium;
 }
 
-// Cross a boundary then traverse the outgoing segment.
-__extern_cpp export void LotusProbeOpenPbrSegment(float* current, float* interior,
-    int entering, int transmitted, float distance, float* result) {
-  OpenPbrMedium medium = LoadMedium(current);
-  OpenPbrCrossBoundary(medium, LoadMedium(interior), entering != 0, transmitted != 0);
-  Store3(SpectrumToRgb(OpenPbrTransmittance(medium, distance)), result);
-  Store3(SpectrumToRgb(medium.color), current);
-  current[3] = medium.depth;
+// Replay smooth glass hits. Each record contains RGB, depth, IOR, signed
+// solid ID (+entry, -exit), view cosine, lobe variate and outgoing length.
+// Return the number of segments completed before an invalid transition.
+__extern_cpp export int LotusProbeOpenPbrPath(float* hits, int count,
+    float* table_data, float* result) {
+  ProbeTables tables;
+  tables.data = table_data;
+  OpenPbrMedia media;
+  media.count = 0;
+  const Spectrum white = SpectrumConstant(1.0);
+  const OpenPbrCoat coat = {0, white, 0, 1, float3(0, 0, 1), 0};
+  for (int i = 0; i < count; ++i) {
+    float* hit = hits + 9 * i;
+    OpenPbrSolid solid;
+    solid.medium = LoadMedium(hit);
+    solid.ior = hit[4];
+    solid.id = uint(abs(hit[5]));
+    const bool entering = hit[5] > 0.0;
+    float incident, target;
+    if (!OpenPbrBoundaryIndices(media, solid, entering, incident, target)) return i;
+    const float3 wo = float3(sqrt(1.0 - hit[6] * hit[6]), 0, hit[6]);
+    ComposedBuilder builder = ComposedBegin();
+    OpenPbrAddBase(builder, white, 1, 0, white, 1, 0, target,
+        float3(0, 0, 1), coat, incident, 0, 1, solid.medium, wo, tables);
+    BsdfSampleResult sample;
+    if (!ComposedSample(ComposedFinalize(builder, wo), wo,
+        float3(0.2, 0.3, hit[7]), sample)) return i;
+    if (!OpenPbrCrossBoundary(media, solid, entering, sample.transmitted)) return i;
+    float* segment = result + 4 * i;
+    Store3(SpectrumToRgb(OpenPbrTransmittance(OpenPbrCurrentMedium(media),
+        hit[8])), segment);
+    segment[3] = sample.wi.z;
+  }
+  return count;
 }
 
 // result: BsdfEvaluate's RGB, then BsdfPdf.

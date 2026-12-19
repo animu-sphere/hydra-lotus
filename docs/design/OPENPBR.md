@@ -198,17 +198,35 @@ A black channel absorbs completely over any positive distance. A white
 channel passes unchanged. For D = 0, segment transmittance is always
 one and the interface carries the tint described above.
 
-The probe assumes one closed solid in vacuum. Start in vacuum, update
-the medium only on successful transmission, and use the geometric
-boundary orientation to distinguish entry and exit. Retain the entry
-parameters across internal reflections and restore vacuum on exit.
-Distances must use the same units as D. The CPU test supplies boundary
-orientations and distances explicitly. It checks matched-index delta
-weights, zero length, half, full and twice the reference depth, and
-reflection on either side of the boundary.
+## Strictly nested solids
 
-Scene integration, nested solids, scattering and camera starts inside
-a medium are still open. This experiment leaves the existing
+Start in vacuum (absolute IOR 1) with an empty stack. Use geometric
+boundary orientation for entry and exit. Each entry stores a solid ID,
+absolute IOR, reference colour and depth. Distinct solids may share a
+material. Only the innermost solid attenuates each segment, using the
+same distance units as its depth.
+
+Before sampling an uncoated glass boundary, use the current IOR as
+the incident index. On entry the target is the new solid's positive,
+finite IOR. On exit use the index one level below the top, falling
+back to vacuum. Use these absolute indices as ambient and base inputs
+respectively. Store the physical IOR before specular weight modulation.
+Keep the entry data even if surface inputs differ at the exit.
+
+Push or pop only on successful transmission. Reflection, including
+total internal reflection, preserves the stack. Reject duplicate entry
+and exits that do not match the top solid. The CPU probe allows four
+active solids. A fifth entry may reflect, but transmission fails
+without overwriting the outer medium.
+
+The probe supplies oriented boundaries, local view angles and distances
+and samples smooth glass at each hit. Check the sampled cosine against
+Snell's law in both directions, absorption at zero, half, full and twice
+the reference depth, and restoration of enclosing media through all
+four levels. Check matched-index delta weights separately.
+
+Scene integration, intersecting solids with priorities, scattering and
+camera starts inside a medium remain open. This experiment leaves the
 [dielectric transmission contract](TRANSMISSION.md) unchanged.
 
 ## Metal

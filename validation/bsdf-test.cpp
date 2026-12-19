@@ -1161,32 +1161,90 @@ int CheckOpenPbrAbsorption() {
         return 1;
       }
     }
-    float current[]{1, 1, 1, 0};
-    float interior[]{color[0], color[1], color[2], depth};
-    const auto segment = [&](bool entering, bool transmitted, float distance,
-                             Rgb expected) {
-      Rgb result{};
-      LotusProbeOpenPbrSegment(current, interior, entering, transmitted,
-          distance, result.data());
-      for (int k = 0; k < 3; ++k) {
-        const float target = depth > 0 ? expected[k] : 1.f;
-        if (!(std::abs(result[k] - target) < 1e-6)) {
-          std::fprintf(stderr, "OpenPBR depth %g distance %g channel %d: "
-              "%g vs %g\n", depth, distance, k, result[k], target);
-          return false;
-        }
-      }
-      return true;
-    };
-    // Entry, internal reflection, exit and exterior reflection.
-    if (!segment(true, pass.transmitted, 0, kWhite) ||
-        !segment(false, false, 1, {0, 0.5f, 1}) ||
-        !segment(false, false, 2, color) ||
-        !segment(false, false, 4, {0, 0.0625f, 1}) ||
-        !segment(false, pass.transmitted, 2, kWhite) ||
-        !segment(true, false, 2, kWhite)) return 1;
   }
   return 0;
+}
+
+// Signed solid ID, absolute index, reference colour and depth, then
+// outgoing segment length and the local sampling inputs.
+struct GlassHit {
+  int id;
+  float ior;
+  Rgb color = kWhite;
+  float depth = 0;
+  float distance = 2;
+  float cosine = 1;
+  float choice = 0.9f;
+};
+
+struct GlassSegment {
+  Rgb attenuation;
+  float z;
+};
+
+int CheckGlassPath(const char* name, const std::vector<GlassHit>& hits,
+    const std::vector<GlassSegment>& expected) {
+  std::vector<float> input;
+  for (const auto& h : hits) {
+    input.insert(input.end(), {h.color[0], h.color[1], h.color[2], h.depth,
+        h.ior, float(h.id), h.cosine, h.choice, h.distance});
+  }
+  std::vector<float> result(4 * hits.size());
+  const int completed = LotusProbeOpenPbrPath(input.data(), int(hits.size()),
+      AlbedoData(), result.data());
+  if (completed != int(expected.size())) {
+    std::fprintf(stderr, "OpenPBR %s completed %d segments, expected %zu\n",
+        name, completed, expected.size());
+    return 1;
+  }
+  for (size_t i = 0; i < expected.size(); ++i) {
+    for (int k = 0; k < 4; ++k) {
+      const float target = k == 3 ? expected[i].z : expected[i].attenuation[k];
+      const float actual = result[4 * i + k];
+      if (!(std::abs(actual - target) < 2e-6f)) {
+        std::fprintf(stderr, "OpenPBR %s segment %zu component %d: %g vs %g\n",
+            name, i, k, actual, target);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
+int CheckOpenPbrMedia() {
+  constexpr Rgb outer{0, 0.25f, 1};
+  constexpr Rgb inner{1, 0.5f, 0.75f};
+  const GlassHit a{1, 1.5f, outer, 2};
+  const GlassHit b{2, 2, inner, 2};
+  const GlassSegment air{kWhite, -1};
+  int failed = 0;
+  failed += CheckGlassPath("distances", {
+      {1, 1.5f, outer, 2, 0}, {-1, 1.5f, outer, 2, 1, 1, 0},
+      {-1, 1.5f, outer, 2, 2, 1, 0}, {-1, 1.5f, outer, 2, 4, 1, 0},
+      {-1, 1.5f}, {1, 1.5f, outer, 2, 2, 1, 0}},
+      {air, {{0, 0.5f, 1}, 1}, {outer, 1}, {{0, 0.0625f, 1}, 1},
+       air, {kWhite, 1}});
+  // sin(theta) = 0.6 on both crossings. The middle hit at cos = 0.5
+  // is beyond the critical angle. Exit inputs differ from entry on purpose.
+  failed += CheckGlassPath("nested", {a, {2, 2, inner, 2, 2, 0.8f},
+      {-2, 1, kWhite, 0, 2, 0.5f}, {-2, 1, kWhite, 0, 2, 0.8f}, {-1, 1}},
+      {{outer, -1}, {inner, -std::sqrt(1.f - 0.45f * 0.45f)},
+       {inner, 0.5f}, {outer, -0.6f}, air});
+  failed += CheckGlassPath("matched surface tint", {a, {2, 1.5f, inner},
+      {-2, 1.5f, inner}, {-1, 1.5f}}, {{outer, -1}, air, {outer, -1}, air});
+  failed += CheckGlassPath("unmatched exit", {{-1, 1.5f}}, {});
+  failed += CheckGlassPath("invalid index", {{1, 0}}, {});
+  failed += CheckGlassPath("duplicate", {a, a}, {{outer, -1}});
+  failed += CheckGlassPath("out of order", {a, b, {-1, 1.5f}},
+      {{outer, -1}, {inner, -1}});
+  failed += CheckGlassPath("capacity", {a, b, {3, 1.5f}, {4, 2, inner, 2},
+      {5, 1.5f, outer, 2, 2, 1, 0}, {5, 1.5f}},
+      {{outer, -1}, {inner, -1}, air, {inner, -1}, {inner, 1}});
+  failed += CheckGlassPath("unwind", {a, b, {3, 1.5f}, {4, 2, inner, 2},
+      {-4, 2}, {-3, 1.5f}, {-2, 2}, {-1, 1.5f}},
+      {{outer, -1}, {inner, -1}, air, {inner, -1},
+       air, {inner, -1}, {outer, -1}, air});
+  return failed;
 }
 
 int CheckOpenPbrTransmission() {
@@ -3884,6 +3942,7 @@ int main(int argc, char** argv) {
     failed += CheckEon();
     failed += CheckGlossyDiffuse();
     failed += CheckOpenPbrAbsorption();
+    failed += CheckOpenPbrMedia();
     failed += CheckOpenPbrTransmission();
     failed += CheckOpenPbrMetal();
     failed += CheckOpenPbrCoat();
