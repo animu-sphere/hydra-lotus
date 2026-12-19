@@ -3,10 +3,10 @@ status: proposed
 owner: hydra-lotus
 ---
 
-# OpenPBR fuzz, coat and glossy-diffuse reflection
+# OpenPBR fuzz, coat and opaque reflection
 
 This first part of [LOTUS-MATERIALX-08](MATERIALX_SHADING_MODELS.md#phase-c--openpbr)
-defines the outer layer and opaque dielectric base for MaterialX's
+defines the outer layer and opaque dielectric and metal bases for MaterialX's
 OpenPBR Surface 1.1.1 node. The CPU probe can place fuzz over a coated
 or bare base.
 
@@ -157,6 +157,29 @@ applying the per-lobe selection floor. Check the normal-incidence tint,
 the energy bound and sampling with an absorbing coat, and a white
 furnace with fuzz above a half-covered base with both GGX lobes active.
 
+## Metal
+
+Use the [OpenPBR F82-tint model](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/metal).
+Let μ be the view cosine about the half vector and S the Schlick curve
+with F0 = base_weight base_color and white grazing reflectance.
+For metalness m the opaque base is
+
+```text
+F82 = S(μ) − 7μ [7(1 − μ)/6]^6 (1 − specular_color) S(1/7)
+base = (1 − m) glossy_diffuse + m specular_weight GGX(saturate(F82))
+```
+
+Clamp before scaling since dark tints can make the polynomial negative.
+At μ = 1/7 the tint multiplies S exactly. White tint recovers Schlick.
+Use the same coat-roughened alpha for both GGX base lobes. Apply coat
+attenuation and fuzz to the mixture once.
+
+The CPU probe enables `LOTUS_OPENPBR`. F82 shares the Schlick sampler,
+PDF and F0 compensation. Untinted Schlick bounds the selection estimate.
+The probe compares mirror-direction values against compensated Schlick
+at four angles and three metal fractions. It checks tinted metal energy
+and a white furnace with fuzz, partial coat coverage and both bases.
+
 ## Coat darkening
 
 Use the [OpenPBR internal reflection approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/darkening)
@@ -166,8 +189,9 @@ original specular roughness r and the EON normal albedo E to estimate
 the return probability K and the RGB base albedo R.
 
 ```text
-R = f specular_color + (1 − f) base_weight E
-K = lerp(Fresnel(μo, c/a), internal_average, lerp(1, r, f))
+R_d = f specular_color + (1 − f) base_weight E
+R = lerp(R_d, specular_weight F0, m)
+K = lerp(Fresnel(μo, c/a), internal_average, lerp(1, r, lerp(f, 1, m)))
 Δ = (1 − K) / (1 − K R)
 D = lerp(1, Δ, coat_darkening)
 ```

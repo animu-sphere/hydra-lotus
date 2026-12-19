@@ -27,6 +27,7 @@ public static const uint kSheenLobe = 3;
 public static const uint kGgxConductorLobe = 4;
 public static const uint kFuzzLobe = 5;
 public static const uint kEonLobe = 6;
+public static const uint kGgxF82Lobe = 7;
 
 // The sheen's roughness floor, as MaterialX's sheen_bsdf clamps it.
 public static const float kMinSheenRoughness = 0.005;
@@ -49,7 +50,7 @@ public struct Lobe {
   // colour, or GgxDielectric's tint, which scales what it reflects and
   // transmits.
   public Spectrum color;
-  // GgxSchlick's f90; GgxConductor's extinction k.
+  // GgxSchlick's f90, GgxF82's edge tint, GgxConductor's extinction k.
   public Spectrum f90;
   // GGX alpha, at least kMinAlpha; Sheen's roughness, at least
   // kMinSheenRoughness; Lambert's Oren-Nayar roughness, 0 for Lambert.
@@ -286,6 +287,19 @@ Spectrum SchlickFresnel(Spectrum f0, Spectrum f90, float cos_theta) {
   return f0 * (1.0 - weight) + f90 * weight;
 }
 
+#ifdef LOTUS_OPENPBR
+// OpenPBR F82-tint. The normalized correction peaks at mu = 1/7.
+Spectrum F82Fresnel(Spectrum f0, Spectrum tint, float mu) {
+  const Spectrum white = SpectrumConstant(1.0);
+  const Spectrum edge = SchlickFresnel(f0, white, 1.0 / 7.0);
+  const float x = saturate(1.0 - mu) * (7.0 / 6.0);
+  const float x3 = x * x * x;
+  // Very dark tints can drive the polynomial below zero near the edge.
+  return SpectrumSaturate(SchlickFresnel(f0, white, mu) -
+      (white - tint) * edge * (7.0 * mu * x3 * x3));
+}
+#endif
+
 // The unpolarized reflectance of a conductor of index n + i k at cos_theta
 // (Pharr et al., Physically Based Rendering, 4th edition, section 9.3).
 public float3 ConductorFresnel(float cos_theta, float3 n, float3 k) {
@@ -459,12 +473,21 @@ public Spectrum LobeValue(Lobe lobe, float3 wo, float3 wi) {
                SpectrumToRgb(lobe.color), SpectrumToRgb(lobe.f90))) *
         lobe.compensation * GgxReflection(wo, wi, h, lobe.alpha);
   }
+#ifdef LOTUS_OPENPBR
+  case kGgxF82Lobe:
+#endif
   case kGgxSchlickLobe: {
     const float3 wr = lobe.transmit ? float3(wi.xy, -wi.z) : wi;
     if (!(wr.z > 0.0)) {
       return SpectrumConstant(0.0);
     }
     const float3 h = normalize(wo + wr);
+#ifdef LOTUS_OPENPBR
+    if (lobe.type == kGgxF82Lobe) {
+      return F82Fresnel(lobe.color, lobe.f90, dot(wo, h)) *
+          lobe.compensation * GgxReflection(wo, wr, h, lobe.alpha);
+    }
+#endif
     return SchlickFresnel(lobe.color, lobe.f90, dot(wo, h)) *
         lobe.compensation * GgxReflection(wo, wr, h, lobe.alpha);
   }
@@ -522,6 +545,9 @@ public float LobePdf(Lobe lobe, float3 wo, float3 wi) {
   case kGgxConductorLobe:
     return wi.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wi), lobe.alpha)
                       : 0.0;
+#ifdef LOTUS_OPENPBR
+  case kGgxF82Lobe:
+#endif
   case kGgxSchlickLobe: {
     const float3 wr = lobe.transmit ? float3(wi.xy, -wi.z) : wi;
     return wr.z > 0.0 ? GgxReflectionPdf(wo, normalize(wo + wr), lobe.alpha)
@@ -633,6 +659,9 @@ public bool LobeSample(Lobe lobe, float3 wo, float3 u,
     sample.wi = 2.0 * dot(wo, h) * h - wo;
     return sample.wi.z > 0.0;
   }
+#ifdef LOTUS_OPENPBR
+  case kGgxF82Lobe:
+#endif
   case kGgxSchlickLobe: {
     const float3 h = SampleGgxVisibleNormal(wo, lobe.alpha, u.xy);
     sample.wi = 2.0 * dot(wo, h) * h - wo;

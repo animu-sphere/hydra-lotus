@@ -93,7 +93,7 @@ if(LOTUS_ENABLE_VULKAN)
       -I "${_lotus_shader_root}" -target cpp -warnings-as-errors all
       # The deepest stack the tests compose; the scene passes carry the
       # implemented models' (composed.slang).
-      -DLOTUS_MAX_LOBES=6 -DLOTUS_COMPOSED_FULL=1
+      -DLOTUS_MAX_LOBES=6 -DLOTUS_COMPOSED_FULL=1 -DLOTUS_OPENPBR=1
       -o "${_lotus_bsdf_probe}"
     DEPENDS bsdf-probe.slang
       "${_lotus_shader_root}/bsdf/bsdf.slang"

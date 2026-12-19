@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// OpenPBR Surface glossy-diffuse slab (docs/design/OPENPBR.md).
+// OpenPBR Surface opaque base and coat (docs/design/OPENPBR.md).
 module openpbr;
+
+#ifndef LOTUS_OPENPBR
+#error OpenPBR requires LOTUS_OPENPBR for the F82 lobe
+#endif
 
 import bsdf.albedo;
 import bsdf.composed;
@@ -46,12 +50,13 @@ float OpenPbrInternalReflection(float eta) {
 
 Spectrum OpenPbrDarkening(OpenPbrCoat coat, float coat_eta, float3 wo,
     float base_eta, float roughness, Spectrum specular, Lobe diffuse,
-    float base_weight) {
+    float base_weight, float metalness, Spectrum metal_f0) {
   // Estimate the normal-incidence slab albedo before coat absorption.
   const float f0 = FresnelDielectric(1.0, base_eta);
-  const Spectrum albedo = f0 * specular +
+  const Spectrum dielectric = f0 * specular +
       ((1.0 - f0) * base_weight) * PrepareEon(diffuse, 1.0);
-  const float r = lerp(1.0, roughness, f0);
+  const Spectrum albedo = dielectric * (1.0 - metalness) + metal_f0 * metalness;
+  const float r = lerp(1.0, roughness, lerp(f0, 1.0, metalness));
   const float k = lerp(FresnelDielectric(dot(wo, coat.normal), coat_eta),
       OpenPbrInternalReflection(coat_eta), r);
   // Write 1 - Delta as a loss so white stays white even at K = 1.
@@ -60,11 +65,11 @@ Spectrum OpenPbrDarkening(OpenPbrCoat coat, float coat_eta, float3 wo,
 }
 
 // All indices are absolute. Append after any outer fuzz lobe.
-public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
+public void OpenPbrAddOpaque<T : IAlbedoTables>(
     inout ComposedBuilder builder, Spectrum base_color, float base_weight,
     float diffuse_roughness, Spectrum specular_color, float specular_weight,
     float specular_roughness, float ior, float3 normal, OpenPbrCoat coat,
-    float ambient_ior, float3 wo,
+    float ambient_ior, float metalness, float3 wo,
     T tables) {
   const uint top = builder.closure.count;
   float relative_ior = ior / ambient_ior;
@@ -84,21 +89,21 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
   }
   const uint begin = builder.closure.count;
   const float eta = OpenPbrSpecularEta(relative_ior, specular_weight);
-  if (eta != 1.0) {
-    float alpha = specular_roughness * specular_roughness;
-    if (coat.weight > 0.0 && coat.ior != ambient_ior && coat.roughness > 0.0) {
-      // Two passes through the coat add two slope variances. Interpolate
-      // coverage in perceptual roughness before converting back to GGX alpha.
-      const float coat_alpha = coat.roughness * coat.roughness;
-      const float variance = min(1.0, alpha * alpha + 2.0 * coat_alpha * coat_alpha);
-      const float roughness = lerp(specular_roughness, sqrt(sqrt(variance)), coat.weight);
-      alpha = roughness * roughness;
-    }
+  float alpha = specular_roughness * specular_roughness;
+  if (coat.weight > 0.0 && coat.ior != ambient_ior && coat.roughness > 0.0) {
+    // Two passes through the coat add two slope variances. Interpolate
+    // coverage in perceptual roughness before converting back to GGX alpha.
+    const float coat_alpha = coat.roughness * coat.roughness;
+    const float variance = min(1.0, alpha * alpha + 2.0 * coat_alpha * coat_alpha);
+    const float roughness = lerp(specular_roughness, sqrt(sqrt(variance)), coat.weight);
+    alpha = roughness * roughness;
+  }
+  if (metalness < 1.0 && eta != 1.0) {
     ComposedAdd(builder, MakeGgxDielectricLobe(eta, specular_color,
         alpha, kScatterReflect, false, normal, true), wo, tables);
   }
   const Lobe diffuse = MakeEonLobe(base_color, diffuse_roughness, normal);
-  if (base_weight > 0.0) {
+  if (metalness < 1.0 && base_weight > 0.0) {
     const uint base = ComposedAdd(builder,
         diffuse, wo, tables);
     ComposedScale(builder, base, base + 1, SpectrumConstant(base_weight));
@@ -106,13 +111,26 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
       ComposedLayer(builder, begin, base, base + 1, wo);
     }
   }
+  const uint metal = builder.closure.count;
+  if (metalness > 0.0) {
+    if (specular_weight > 0.0) {
+      Lobe lobe = MakeGgxSchlickLobe(base_color * base_weight,
+          specular_color, alpha, normal, true);
+      lobe.type = kGgxF82Lobe;
+      ComposedAdd(builder, lobe, wo, tables);
+    }
+    ComposedScale(builder, begin, metal, SpectrumConstant(1.0 - metalness));
+    ComposedScale(builder, metal, builder.closure.count,
+        SpectrumConstant(metalness * specular_weight));
+  }
   if (coat.weight > 0.0) {
     // Only the covered fraction sees absorption and interface loss.
     Spectrum through = SpectrumSaturate(SpectrumConstant(1.0) -
         ComposedAlbedo(builder, top, begin, wo));
     if (coat.darkening > 0.0 && coat.ior != ambient_ior) {
       through = through * OpenPbrDarkening(coat, coat.ior / ambient_ior, wo,
-          eta, specular_roughness, specular_color, diffuse, base_weight);
+          eta, specular_roughness, specular_color, diffuse, base_weight,
+          metalness, base_color * (base_weight * specular_weight));
     }
 #if LOTUS_COMPOSED_FULL
     // coat_color is the round trip at normal incidence. Attenuation

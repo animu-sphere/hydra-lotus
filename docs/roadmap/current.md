@@ -79,7 +79,8 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    including EON, partial coverage, coat roughening, angular absorption,
    internal reflection darkening, specular IOR modulation and the
    independent-lobe correction for spurious total internal reflection.
-   Resolve metal, transmission and remaining
+   The opaque base mixes F82-tinted metal with the dielectric slab.
+   Resolve transmission and remaining
    inputs, then connect the IR, Hydra reader, both
    integrators and fixtures. The probe alone does not establish support
    for rendering OpenPBR materials.

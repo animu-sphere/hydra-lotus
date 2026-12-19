@@ -1144,6 +1144,41 @@ double InternalCoatAverage(double eta) {
   return result;
 }
 
+int CheckOpenPbrMetal() {
+  constexpr Rgb f0{0.4f, 0.25f, 0.1f};
+  const Piece reference = Schlick(f0, kWhite, 0.6f, true);
+  for (float mu : {1.f, 0.4f, 1.f / 7, 0.05f}) {
+    const auto wo = WoOf(mu);
+    const Vec3 wi{-wo[0], 0, mu};
+    const auto ref = EvaluateCode(reference.program.Code(), wo, wi);
+    for (float m : {0.f, 0.35f, 1.f}) {
+      lotus::Program slab;
+      slab.GlossyDiffuse(kTint, 0.5f, 0, kTint, 0.7f, 0.6f, 1,
+          lotus::kShadingNormal, {}, 1, m);
+      const auto f = EvaluateCode(slab.Code(), wo, wi);
+      for (int k = 0; k < 3; ++k) {
+        // Matched dielectric leaves just Lambert. Divide out the
+        // compensated GGX factor using the untinted reference.
+        const auto schlick = [&](double x) {
+          return f0[k] + (1 - f0[k]) * std::pow(1 - x, 5);
+        };
+        const double dip = 7 * mu * std::pow((1 - mu) * 7.0 / 6, 6) *
+            (1 - kTint[k]) * schlick(1.0 / 7);
+        const double metal = 0.7 * ref.value[k] *
+            std::max(0.0, 1 - dip / schlick(mu));
+        const double expected = (1 - m) * f0[k] * mu / kPi + m * metal;
+        if (!(std::abs(f.value[k] - expected) < 2e-5 * (1 + expected) &&
+                (m != 1 || std::abs(f.pdf - ref.pdf) < 1e-5))) {
+          std::fprintf(stderr, "OpenPBR metal %g mu %g channel %d: %g vs %g\n",
+              m, mu, k, f.value[k], expected);
+          return 1;
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 int CheckOpenPbrCoat() {
   // Index match isolates absorption. At normal incidence a round trip
   // must recover coat_color, including zero and unit transmittance.
@@ -1568,6 +1603,11 @@ std::vector<Composed> ComposedGrid() {
     add("glossy-diffuse", text, slab, Energy::kFurnace, kLayerFurnace, false);
     layered("fuzz-eon", text, Fuzz(kWhite, r), slab,
         Energy::kFurnace, kLayerFurnace);
+    Piece metal = Schlick(kTint, kWhite, r, true);
+    metal.program = lotus::Program{};
+    metal.program.GlossyDiffuse(kTint, 1, 0, kTint, 0.8f, r, 1.5f,
+        lotus::kShadingNormal, {}, 1, 1);
+    add("openpbr-metal", text, metal, Energy::kBound, kBoundTolerance, false);
     // Half coverage gives a base ratio of (1.8 + 1.8/1.5)/2 = 1.5.
     const Piece rough_base = LayerOf(Dielectric(1.5f, kWhite,
         CoatedRoughness(0.3, r, 0.5), lotus::kScatterReflect, false, true),
@@ -1587,6 +1627,13 @@ std::vector<Composed> ComposedGrid() {
     coated.program.GlossyDiffuse(kTint, 0.8f, r, kTint, 1, 0.3f, 1.8f,
         lotus::kShadingNormal, {0.5f, kTint, r, 1.5f});
     add("darkened-coat", text, coated, Energy::kBound, kBoundTolerance, false);
+    Piece mixed = Mix(coated, Schlick(kWhite, kWhite,
+        CoatedRoughness(0.3, r, 0.5), true), 0.4f);
+    mixed.program = lotus::Program{};
+    mixed.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.8f,
+        lotus::kShadingNormal, {0.5f, kWhite, r, 1.5f}, 1, 0.4f);
+    layered("fuzz-coat-metal", text, Fuzz(kWhite, r), mixed,
+        Energy::kFurnace, kLayerFurnace);
   }
 
   // The sheen alone, and over a white base. Its roughness is the lobe's
@@ -3737,6 +3784,7 @@ int main(int argc, char** argv) {
   if (!composed.empty()) {
     failed += CheckEon();
     failed += CheckGlossyDiffuse();
+    failed += CheckOpenPbrMetal();
     failed += CheckOpenPbrCoat();
     failed += CheckFuzz();
   }
