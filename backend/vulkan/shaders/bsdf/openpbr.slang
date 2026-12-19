@@ -69,7 +69,13 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
   const uint top = builder.closure.count;
   float relative_ior = ior / ambient_ior;
   if (coat.weight > 0.0) {
-    relative_ior = lerp(relative_ior, ior / coat.ior, coat.weight);
+    // Independent lobes see the exterior angle. When the base is at
+    // least as dense as the ambient, refraction into a denser coat
+    // precludes TIR at a parallel base. Invert only the covered ratio
+    // to preserve F0 without introducing a false critical angle.
+    const float covered_ior = coat.ior > ior && ior >= ambient_ior
+        ? coat.ior / ior : ior / coat.ior;
+    relative_ior = lerp(relative_ior, covered_ior, coat.weight);
     if (coat.ior != ambient_ior) {
       ComposedAdd(builder, MakeGgxDielectricLobe(coat.ior / ambient_ior,
           SpectrumConstant(1.0), coat.roughness * coat.roughness,

@@ -99,8 +99,19 @@ interface and zero weights.
 Use the [OpenPBR coat](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat)
 with positive absolute indices a (ambient), b (base) and c (coat).
 For coverage w in [0, 1], interpolate the base ratio as
-(1 − w) b/a + w b/c before applying specular weight. Both portions
+(1 − w) b/a + w q before applying specular weight. Both portions
 share this approximation, so the builder needs only one base.
+
+Use the [OpenPBR independent-lobe approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/totalinternalreflection)
+for refraction through a dense coat. For smooth parallel interfaces,
+Snell's law gives sin θ in the coat at most a/c. When a ≤ b < c this
+cannot exceed the critical sine b/c. Evaluating the base at the exterior
+angle with b/c would instead produce a bright ring. Set q = c/b in this
+case, preserving normal reflectance and removing the spurious critical
+angle from both GGX evaluation and the directional albedo lookup.
+Otherwise use q = b/c. In particular retain the leaving interface when
+a = c > b. For a > b with a distinct coat this approximation does not
+reconstruct the exact critical angle.
 
 For base specular roughness r and coat roughness s, use the
 [OpenPBR roughening approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/roughening).
@@ -133,11 +144,14 @@ Fuzz attenuates the entire result. For sampling probabilities estimate
 B with both directions set to the outgoing direction. The CPU probe
 enables full attenuation. Closures built without `LOTUS_COMPOSED_FULL`
 retain B = C. D accounts for internal reflections as described below.
-Refraction of the directions used to evaluate the base remains open.
+The ratio correction leaves the sampled and evaluated directions in
+the exterior frame.
 
 The probe compares values with an explicit mixture of covered and
 uncovered slabs, including a tilted coat, non-air surroundings and
 index matches, a smooth coat and saturation at partial coverage.
+Smooth mirror cases straddle the uncorrected critical angle with a
+dense coat and with a matched coat in a dense ambient medium.
 The PDF reference combines the two base weights before
 applying the per-lobe selection floor. Check the normal-incidence tint,
 the energy bound and sampling with an absorbing coat, and a white

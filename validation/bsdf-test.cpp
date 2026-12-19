@@ -1159,6 +1159,27 @@ int CheckOpenPbrCoat() {
     }
   }
 
+  // At mu = 0.4 the exterior angle would cause TIR for eta = 1.5/2.
+  // Refraction through the smooth coat keeps the base below critical.
+  // A matched coat in a denser ambient must retain genuine TIR.
+  for (float ambient : {1.0f, 2.0f}) {
+    lotus::Program mirror;
+    mirror.GlossyDiffuse(kWhite, 0, 0, kWhite, 1, 0, 1.5f,
+        lotus::kShadingNormal, {1, kWhite, 0, 2, lotus::kShadingNormal, 0},
+        ambient);
+    for (float mu : {0.4f, 0.65f, 0.7f, 1.0f}) {
+      const double outer = FresnelExact(mu, 2 / ambient);
+      const double inner = FresnelExact(mu, ambient == 1 ? 4.0 / 3 : 0.75);
+      const double expected = outer + (1 - outer) * inner;
+      const auto actual = AlbedoOf(mirror.Code(), WoOf(mu));
+      if (!(std::abs(actual[0] - expected) < 1e-6)) {
+        std::fprintf(stderr, "OpenPBR coat TIR ambient %g mu %g: %g vs %g\n",
+            ambient, mu, actual[0], expected);
+        return 1;
+      }
+    }
+  }
+
   // A smooth coat over Lambert leaves only the darkened diffuse term
   // away from the mirror direction. Include a denser ambient medium.
   for (float eta : {0.75f, 1.5f}) {
@@ -1186,10 +1207,12 @@ int CheckOpenPbrCoat() {
     float roughness = 0.35f;
     float darkening = 1;
   };
-  for (const Case c : {Case{0, 1, 2, 1.5f}, Case{0.5f, 1, 2, 1.125f},
-           Case{1, 1, 1.5f, 1}, Case{1, 1, 2, 0.75f},
-           Case{1, 1, 2, 0.75f, 0}, Case{0.5f, 1, 2, 1.125f, 1, 0.4f},
-           Case{1, 1, 2, 0.75f, 0.35f, 0},
+  constexpr float covered = 4.f / 3;
+  constexpr float partial = 17.f / 12;
+  for (const Case c : {Case{0, 1, 2, 1.5f}, Case{0.5f, 1, 2, partial},
+           Case{1, 1, 1.5f, 1}, Case{1, 1, 2, covered},
+           Case{1, 1, 2, covered, 0}, Case{0.5f, 1, 2, partial, 1, 0.4f},
+           Case{1, 1, 2, covered, 0.35f, 0},
            Case{0.5f, 1.25f, 1.25f, 1.2f}, Case{0.5f, 1.25f, 1.5f, 1.1f}}) {
     const Normal n = Tilted(12);
     lotus::Program slab;
