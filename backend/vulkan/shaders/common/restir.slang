@@ -349,11 +349,23 @@ bool SameSample(RestirPixel a, RestirPixel b) {
   return a.reservoir.sample == b.reservoir.sample && all(a.uv == b.uv);
 }
 
-// The source stores its unshadowed target at its own exact jittered surface.
-// It is valid for this selection only when the full light-slot/UV key matches.
+// SampleAnalytic ignores both variates for a parallel light. This equivalence
+// is only for the unshadowed target at one surface, never for visibility.
+bool SameParallelLight(uint a, uint b) {
+  if (a != b || a == kNoReservoirSample)
+    return false;
+  const uint instance = path_constants.lights[a].instance;
+  if (instance == kEnvironmentLight || (instance & kAnalyticLight) == 0)
+    return false;
+  return path_constants.analytic_lights[instance & ~kAnalyticLight].shape.x == kParallelLight;
+}
+
+// Always use the record belonging to the surface being evaluated. During
+// spatial merging this is the centre, during support correction the neighbour.
 float HistoryTarget(RestirReuse source, RestirSurface surface, RestirPixel selected,
-    out bool valid) {
-  if (SameSample(source.pixel, selected)) {
+    bool spatial, out bool valid) {
+  if (SameSample(source.pixel, selected) ||
+      (spatial && SameParallelLight(source.pixel.reservoir.sample, selected.reservoir.sample))) {
     valid = isfinite(source.pixel.reservoir.selected_target);
     return source.pixel.reservoir.selected_target;
   }
@@ -436,7 +448,7 @@ public void WriteTemporalReservoir(uint2 pixel, RayDesc ray, inout uint camera_r
           if (result.pixel.reservoir.weight_sum > 0.0) {
             bool valid_support;
             const float support = HistoryTarget(source, previous_surfaces[previous_index],
-                result.pixel, valid_support);
+                result.pixel, false, valid_support);
             if (!valid_support)
               result.pixel.flags |= 2;
             result.supporting_candidates = initial_reservoirs[slot].reservoir.candidate_count +
@@ -514,11 +526,12 @@ public void WriteSpatialReservoir(uint2 pixel) {
         if (sources[i] == 0xffffffffu)
           continue;
         const RestirReuse source = temporal_reservoirs[sources[i]];
-        Spectrum received = SpectrumConstant(0.0);
+        float target = 0.0;
+        bool valid = true;
         if (source.pixel.reservoir.weight_sum > 0.0)
-          received = HistoryContribution(receiver, source.pixel.reservoir.sample, source.pixel.uv);
-        if (!IsFinite(received) || !MergeReevaluatedReservoir(result.pixel.reservoir,
-                source.pixel.reservoir, source.normalization, MaxComponent(received),
+          target = HistoryTarget(centre, receiver, source.pixel, true, valid);
+        if (!valid || !MergeReevaluatedReservoir(result.pixel.reservoir,
+                source.pixel.reservoir, source.normalization, target,
                 path_constants.restir_max_history_candidates, NextRandom(rng), selected)) {
           result.pixel.flags |= 2u;
           break;
@@ -539,7 +552,7 @@ public void WriteSpatialReservoir(uint2 pixel) {
           const RestirReuse source = temporal_reservoirs[sources[i]];
           bool valid_support;
           const float support = HistoryTarget(source, reservoir_surfaces[sources[i]],
-              result.pixel, valid_support);
+              result.pixel, true, valid_support);
           if (!valid_support)
             result.pixel.flags |= 2u;
           if (support > 0.0)

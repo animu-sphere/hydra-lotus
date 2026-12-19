@@ -19,6 +19,9 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ### Changed
 
+- ReSTIR spatial reuse skips redundant material evaluations for parallel
+  lights. See the [Open Chess Set measurements](docs/reports/2026-12-19-openpbr-renderer.md#spatial-target-reuse)
+  for both Vulkan integrators and a finite-cone comparison.
 - Vulkan renderer creation now loads shaders compiled per pass and kernel.
   Reinstall the shader directory with the matching binaries. See the
   [creation timings](docs/reports/2026-12-18-renderer-creation.md).

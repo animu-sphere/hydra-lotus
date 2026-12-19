@@ -893,9 +893,18 @@ and `min(M, restir_max_history_candidates)`. This preserves preceding temporal
 support correction instead of reconstructing it from raw sum/M. The final
 selection is reevaluated at every participating surface; only counts whose
 unshadowed target is positive enter the support denominator. Observed all-zero
-neighbours participate too. The exact light-slot/UV target cache described
-under [temporal reuse](#temporal-gpu-reuse) applies at each participating
-source. Current visibility/transmittance is resolved at the
+neighbours participate too.
+
+Spatial merging uses the centre's stored unshadowed target for a matching
+incoming sample. Support correction uses each neighbour's own target for
+a matching final selection. Both require the same light slot and the same
+two variates, except for a parallel light (`kParallelLight`). Its fixed
+direction, irradiance and probability are independent of both variates.
+A finite distant cone still requires matching variates. A different slot
+or an empty local stream requires evaluation at that surface for any
+positive incoming stream. Targets never move between surfaces.
+
+Current visibility/transmittance is resolved at the
 receiver after selection, with the same emission accounting as initial lighting.
 An exact light-slot/UV match to the centre's current temporal input reuses that
 receiver's transmittance. A changed selection gets a new shadow query, including

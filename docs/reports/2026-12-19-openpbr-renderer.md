@@ -182,8 +182,8 @@ exclude loading and presentation.
 The largest OpenPBR pass was spatial reuse on both integrators.
 Removing it reduced median frame time by 10.45 ms on Reference
 and 10.64 ms on Wavefront. The path pass accounts for most of the
-difference between integrators. Profile repeated OpenPBR receiver
-evaluations in the spatial pass before changing sampling defaults.
+difference between integrators. The [follow-up](#spatial-target-reuse)
+keeps spatial reuse enabled and reduces repeated receiver evaluations.
 This experiment did not measure the quality loss from removing reuse.
 
 All six runs reported 170.83 MiB used in 191.47 MiB of reserved scene
@@ -193,3 +193,73 @@ a difference of 80 bytes per pixel or 39.55 MiB. The viewport omits
 the CPU mirrors used by the correctness test. These counters cover
 specific allocations and cannot be summed to obtain total process
 VRAM. The measurements cover one static scene and one run per case.
+
+## Spatial target reuse
+
+The spatial pass can evaluate four incoming selections at the centre,
+then evaluate the winning selection at four neighbours for support.
+Each miss rebuilds a closure from the stored surface. With a parallel
+light, different UVs in the same slot give exactly the same direction,
+irradiance and density. The [spatial target rule](../reference/RESTIR.md#spatial-gpu-reuse)
+lets both loops use the target stored at the surface being evaluated.
+The final RGB evaluation and the shadow query rule still use the
+winning sample. The change applies to every material model.
+
+### Isolating the cost
+
+On the Windows RTX A5000 setup above, swap only `path_trace.9.frag.spv`
+between runs of the same Release viewport. The baseline is `27e0452`.
+The two intermediate shaders enable the shortcut at only one of the
+two call sites. The numbers are whole-pass GPU means for Reference
+with the parallel light. They include divergence, memory accesses and
+the final shading work. The differences are not additive kernel timings.
+
+| Target reused | Spatial mean (ms) |
+| --- | ---: |
+| Baseline | 10.26 |
+| Centre during candidate merging | 6.19 |
+| Neighbours during support correction | 5.31 |
+| Both, prototype | 1.54 |
+| Both, shared helper | 1.63 |
+
+### Viewport comparison
+
+Use the [viewport command](#open-chess-set-viewport) with combined reuse
+and the same default sample sequence in both builds. For the cone
+control change only `/Key.inputs:angle` from 0 to 30 degrees in the
+OpenPBR overlay. Each cell shows baseline → optimized milliseconds
+over 64 frames after 32 warmup frames. The Reference parallel row
+uses a fresh paired run after the isolation experiment.
+
+| Scene and integrator | Spatial mean | Frame median | Frame p95 |
+| --- | ---: | ---: | ---: |
+| OpenPBR parallel, Reference | 10.55 → 1.57 | 25.49 → 16.41 | 26.20 → 17.03 |
+| OpenPBR parallel, Wavefront | 10.40 → 1.59 | 22.06 → 13.32 | 23.05 → 13.94 |
+| OpenPBR cone, Reference | 10.64 → 10.64 | 26.16 → 26.06 | 27.11 → 26.72 |
+| UsdPreviewSurface parallel, Reference | 0.87 → 0.55 | 3.47 → 3.16 | 4.14 → 3.85 |
+
+The parallel OpenPBR frame medians fell 35.6% and 39.6% respectively.
+The cone control shows no material change. The gain depends on how
+often light slots match and whether UV affects reconstruction. These
+single pairs do not predict performance under general lighting.
+All pairs had identical memory counters, zero readback and zero
+reported validation messages. The spatial fragment module grew from
+1,730,484 to 1,733,496 bytes.
+
+### Quality checks
+
+A separate local diagnostic build enabled readback and captured
+`frame.color.payload` and `frame.restir.spatial` in the Hydra adapter
+before presentation. It used 16 frames with a warmup setting of four,
+including the initial empty frame and the sample restart. For each
+pair the two shaders produced byte-identical RGBA32F images
+(132,710,400 bytes) and spatial records (530,841,600 bytes). This
+covered OpenPBR parallel under both integrators and the 30° cone under
+Reference. The diagnostic edits are excluded from the viewport build.
+
+The permanent `lotus-restir-gpu-test` check now requires changed UVs
+and exact equality of the centre and spatial targets for the parallel
+OpenPBR case. A 120° distant light over a Lambertian plane checks
+the opposite boundary. The cone subtends π steradians, so the expected
+target for its winning sample is `1 - 0.5 * u`. Reusing a different
+UV's target would violate that check.
