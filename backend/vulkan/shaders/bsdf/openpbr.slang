@@ -36,13 +36,58 @@ public OpenPbrMedium OpenPbrVacuum() {
   return medium;
 }
 
-// Update only after a successful BSDF sample. A reflection, including
-// total internal reflection, retains the medium of the incoming ray.
-// This assumes a single closed solid surrounded by vacuum.
-public void OpenPbrCrossBoundary(inout OpenPbrMedium current,
-    OpenPbrMedium interior, bool entering, bool transmitted) {
-  if (!transmitted) return;
-  current = entering ? interior : OpenPbrVacuum();
+// Strictly nested, closed solids. Identity is per solid, not per material.
+public struct OpenPbrSolid {
+  public uint id;
+  public float ior;
+  public OpenPbrMedium medium;
+}
+
+public static const uint kOpenPbrMaxSolids = 4;
+
+public struct OpenPbrMedia {
+  public OpenPbrSolid solids[kOpenPbrMaxSolids];
+  public uint count;
+}
+
+public OpenPbrMedium OpenPbrCurrentMedium(OpenPbrMedia media) {
+  if (media.count == 0) return OpenPbrVacuum();
+  return media.solids[media.count - 1].medium;
+}
+
+// Resolve absolute indices before sampling. On exit the stored entry
+// controls the incident index, even if the surface inputs have changed.
+public bool OpenPbrBoundaryIndices(OpenPbrMedia media, OpenPbrSolid solid,
+    bool entering, out float incident, out float target) {
+  incident = 1.0;
+  target = 1.0;
+  if (media.count > 0) incident = media.solids[media.count - 1].ior;
+  if (entering) {
+    for (uint i = 0; i < media.count; ++i) {
+      if (media.solids[i].id == solid.id) return false;
+    }
+    target = solid.ior;
+    return target > 0.0 && isfinite(target);
+  }
+  if (media.count == 0) return false;
+  if (media.solids[media.count - 1].id != solid.id) return false;
+  if (media.count > 1) target = media.solids[media.count - 2].ior;
+  return true;
+}
+
+// Commit a validated boundary only after successful sampling. Even at
+// capacity a reflection (including TIR) can continue without a push.
+public bool OpenPbrCrossBoundary(inout OpenPbrMedia media,
+    OpenPbrSolid solid, bool entering, bool transmitted) {
+  if (!transmitted) return true;
+  if (entering) {
+    if (media.count == kOpenPbrMaxSolids) return false;
+    media.solids[media.count++] = solid;
+  } else {
+    if (media.count == 0) return false;
+    --media.count;
+  }
+  return true;
 }
 
 public Spectrum OpenPbrTransmittance(OpenPbrMedium medium, float distance) {
