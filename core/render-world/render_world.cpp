@@ -179,6 +179,23 @@ void ValidateMaterial(const Material& material_ir) {
     return;
   }
   if (const auto* open = std::get_if<OpenPbr>(&material_ir.surface)) {
+    ValidateTextureInput(open->base_weight_texture, false);
+    ValidateTextureInput(open->base_color_texture, true);
+    ValidateTextureInput(open->base_diffuse_roughness_texture, false);
+    ValidateTextureInput(open->base_metalness_texture, false);
+    ValidateTextureInput(open->specular_weight_texture, false);
+    ValidateTextureInput(open->specular_color_texture, true);
+    ValidateTextureInput(open->specular_roughness_texture, false);
+    ValidateTextureInput(open->transmission_weight_texture, false);
+    ValidateTextureInput(open->transmission_color_texture, true);
+    ValidateTextureInput(open->fuzz_weight_texture, false);
+    ValidateTextureInput(open->fuzz_color_texture, true);
+    ValidateTextureInput(open->fuzz_roughness_texture, false);
+    ValidateTextureInput(open->coat_weight_texture, false);
+    ValidateTextureInput(open->coat_color_texture, true);
+    ValidateTextureInput(open->coat_roughness_texture, false);
+    ValidateTextureInput(open->coat_normal_texture, true);
+    ValidateTextureInput(open->coat_darkening_texture, false);
     if (!ValidOpenPbrConstants(*open)) {
       throw std::invalid_argument("OpenPBR parameter outside its range");
     }

@@ -2400,6 +2400,72 @@ void SetMaterialGltf(Lotus::RenderWorld& world) {
   }
 }
 
+void SetMaterialOpenPbr(Lotus::RenderWorld& world) {
+  const std::string root = "/MaterialOpenPbr";
+  SetStudio(world, root);
+  constexpr auto kRaw = Lotus::TextureFormat::Rgba8Unorm;
+  world.SetTexture("textures/palette.png|sRGB", Image(4, Lotus::TextureFormat::Rgba8Srgb, Palette));
+  world.SetTexture("textures/ramp.png|raw", Image(4, kRaw, Ramp));
+  world.SetTexture("textures/tilts.png|raw", Image(4, kRaw, Tilts));
+
+  const Polygons sphere = CoarseSphere();
+  const auto corners = sphere.Corners();
+  Lotus::MeshGeometry smooth = sphere.Geometry();
+  for (const auto& corner : corners) smooth.normals.push_back(Fixed(sphere.points[corner.vertex]));
+  Lotus::MeshGeometry wrapped = smooth;
+  const auto latlong = LatLong({4.0, 2.0});
+  for (const auto& corner : corners) wrapped.texcoords["st"].push_back(latlong[corner.face_vertex]);
+  const Lotus::MeshGeometry mapped = Card({{"st", Corners(kUnit)}});
+
+  const auto place = [&](const char* name, int column, const Lotus::OpenPbr& surface, bool card) {
+    const std::string key = root + "/Looks/" + name;
+    const std::string mesh = root + "/Objects/" + name;
+    Lotus::Material material;
+    material.surface = surface;
+    if (card || surface.coat_normal_texture) material.geometry.texcoords = "st";
+    world.SetMaterial(key, material);
+    Lotus::MeshInstance placed;
+    placed.world_from_object[0] = placed.world_from_object[5] =
+        placed.world_from_object[10] = card ? 0.7F : 0.35F;
+    placed.world_from_object[12] = static_cast<float>(column - 2) * 0.8F;
+    placed.world_from_object[13] = card ? -0.45F : 0.45F;
+    world.SetMesh(mesh, card ? mapped : surface.coat_normal_texture ? wrapped : smooth, placed);
+    world.BindMaterial(mesh, key);
+  };
+
+  Lotus::OpenPbr coat;
+  coat.base_color = {0.2F, 0.6F, 0.7F};
+  place("Base", 0, coat, false);
+  coat.coat_weight = 1;
+  place("Coat", 1, coat, false);
+  auto layers = coat;
+  layers.fuzz_weight = 0.7F;
+  layers.fuzz_color = {1, 0.6F, 0.2F};
+  place("FuzzOverCoat", 2, layers, false);
+  auto metal = layers;
+  metal.base_metalness = 1;
+  place("Metal", 3, metal, false);
+  coat.coat_normal_texture = StandardBumpy(1.0F).geometry.normal_texture;
+  place("CoatNormal", 4, coat, false);
+
+  layers.base_color = Lotus::OpenPbr{}.base_color;
+  layers.base_color_texture = Periodic("palette.png", "sRGB");
+  const auto ramp = Periodic("ramp.png", "raw");
+  auto base = layers, rough = layers, coverage = layers, dark = layers, fuzz = layers;
+  base.base_weight_texture = ramp;
+  rough.specular_roughness_texture = ramp;
+  coverage.coat_weight = 0;
+  coverage.coat_weight_texture = ramp;
+  dark.coat_darkening_texture = ramp;
+  fuzz.fuzz_weight = 0;
+  fuzz.fuzz_weight_texture = ramp;
+  place("BaseMap", 0, base, true);
+  place("Roughness", 1, rough, true);
+  place("CoatMap", 2, coverage, true);
+  place("Darkening", 3, dark, true);
+  place("FuzzMap", 4, fuzz, true);
+}
+
 void SetMaterialStandardSurface(Lotus::RenderWorld& world) {
   const std::string root = "/MaterialStandardSurface";
   SetStudio(world, root);
@@ -2529,6 +2595,13 @@ void ExchangeStandardColors(Lotus::RenderWorld& world) {
 }
 
 
+void IgnoreOpenPbrCoatNormal(Lotus::RenderWorld& world) {
+  const std::string key = "/MaterialOpenPbr/Looks/CoatNormal";
+  Lotus::Material material = world.Commit().scene->materials.at(key);
+  std::get<Lotus::OpenPbr>(material.surface).coat_normal_texture.reset();
+  world.SetMaterial(key, material);
+}
+
 std::span<const MaterialFixture> MaterialFixtures() {
   static constexpr MaterialFixture kFixtures[] = {
       {"material-basics-v1", "/MaterialBasics", 128, SetMaterialBasics,
@@ -2560,6 +2633,8 @@ std::span<const MaterialFixture> MaterialFixtures() {
       {"material-gltf-extensions-v1", "/MaterialGltfExtensions", 160,
           SetMaterialGltfExtensions,
           "the rough clearcoat's weight and roughness exchanged", ExchangedCoat},
+      {"material-openpbr-v1", "/MaterialOpenPbr", 160, SetMaterialOpenPbr,
+          "the independent coat normal ignored", IgnoreOpenPbrCoatNormal},
   };
   return kFixtures;
 }

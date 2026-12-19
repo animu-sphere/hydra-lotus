@@ -36,14 +36,39 @@ Wavefront adds a 16-byte section per pixel for four instance slots,
 increasing path state from 80 to 96 bytes. The GPU material record
 stays at 192 bytes and the stored ReSTIR receiver at 208 bytes.
 
-| SPIR-V files | [Previous checkpoint](2026-12-18-renderer-creation.md) | Core build |
-| --- | ---: | ---: |
-| 14 path fragment modules | 3,621,496 B | 7,324,432 B |
-| 14 path vertex modules | 14,680 B | 14,680 B |
-| 4 wavefront compute modules | 1,693,964 B | 2,563,196 B |
+| SPIR-V files | [Previous checkpoint](2026-12-18-renderer-creation.md) | Constants | Textures |
+| --- | ---: | ---: | ---: |
+| 14 path fragment modules | 3,621,496 B | 7,324,432 B | 7,607,208 B |
+| 14 path vertex modules | 14,680 B | 14,680 B | 14,680 B |
+| 4 wavefront compute modules | 1,693,964 B | 2,563,196 B | 2,676,300 B |
 
 The previous build used the lookdev profile. These file sizes do not
-measure startup or frame time. The textured fixture, image comparisons,
-OpenPBR-specific reservoir reuse tests and performance gate remain open.
-The Hydra translation and graph tests check constants and node defaults
-separately from the headless GPU checks.
+measure startup or frame time. OpenPBR-specific reservoir reuse tests
+and the performance gate remain open.
+
+## Textured inputs
+
+Both integrators pass the four-sample normal map checks. A 30° coat
+tilt reflects a wall of radiance (2, 1, 0.5) over a black substrate.
+The expected RGB is the wall radiance times dielectric Fresnel at
+cosine √3/2 and IOR 1.5. A second plane reads RGB and red from the
+same clamped texel under a white sky and returns (0.25, 0, √3/4).
+
+The [ten-object fixture](../design/OPENPBR.md#textured-surfaces)
+extracts to the C++ scene with matching materials, texels and geometry.
+At 160×160 and 256 spp the Hydra and direct images match bit for bit
+with both BSDF sampling and NEE/MIS. The statistical reference uses
+4096 spp with variance estimated from 64 batches of 64 samples.
+
+The headless comparison uses independent samples. Maximum absolute
+z scores over 8×8 tiles were as follows.
+
+| Mode | 16 spp | 256 spp |
+| --- | ---: | ---: |
+| Reference BSDF | 3.02 | 3.39 |
+| Reference MIS | 1.68 | 2.12 |
+| Wavefront MIS | 1.68 | 2.12 |
+
+Removing the coat normal map from one sphere failed the comparison
+at 256 spp with a maximum absolute tile z score of 40.92. Replaying
+the reference sample indices reproduced the mean image bit for bit.

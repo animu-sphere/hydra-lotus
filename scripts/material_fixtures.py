@@ -1013,6 +1013,10 @@ def alpha():
 # The MaterialX fixtures' node inputs' and outputs' USD types, by node
 # definition, as usdMtlx converts them.
 MTLX_INPUT_TYPES = {
+    "ND_open_pbr_surface_surfaceshader": {
+        "base_color": "color3f", "base_weight": "float", "base_metalness": "float",
+        "specular_roughness": "float", "coat_weight": "float", "coat_darkening": "float",
+        "geometry_coat_normal": "float3", "fuzz_weight": "float", "fuzz_color": "color3f"},
     "ND_standard_surface_surfaceshader": {
         "base": "float", "base_color": "color3f", "coat": "float", "emission": "float",
         "emission_color": "color3f", "metalness": "float", "normal": "float3",
@@ -1679,6 +1683,31 @@ def material_grid(root, mirror, materials, spheres, wrapped, *,
     return "\n".join(lines)
 
 
+def open_pbr():
+    def look(inputs, **nodes):
+        return {**mtlx(inputs, **nodes), "kind": "ND_open_pbr_surface_surfaceshader"}
+
+    coat = dict(base_color=TEAL, coat_weight=1)
+    layers = dict(coat, fuzz_weight=0.7, fuzz_color=WARM)
+    spheres = [
+        ("Base", look(dict(base_color=TEAL))),
+        ("Coat", look(coat)),
+        ("FuzzOverCoat", look(layers)),
+        ("Metal", look(dict(layers, base_metalness=1))),
+        ("CoatNormal", look(dict(coat, geometry_coat_normal=output("Normal", OUT)),
+                            Normal=("ND_normalmap_float", {"in": output("Bumps", OUT)}),
+                            Bumps=image("vector3", "tilts.png"))),
+    ]
+    cards = [(name, look(dict(layers, **{key: output("Ramp", OUT)}) | PALETTE_LOOKUP,
+                         Ramp=image("float", "ramp.png"), Image=SRGB_PALETTE))
+             for name, key in (("BaseMap", "base_weight"), ("Roughness", "specular_roughness"),
+                               ("CoatMap", "coat_weight"), ("Darkening", "coat_darkening"),
+                               ("FuzzMap", "fuzz_weight"))]
+    positions = [(x, y) for y in (0.45, -0.45) for x in CARD_COLUMNS]
+    return material_grid("MaterialOpenPbr", "SetMaterialOpenPbr", spheres + cards,
+                         {name for name, _ in spheres}, {"CoatNormal"}, positions=positions)
+
+
 def standard_surface_rows():
     """STANDARD_SURFACE §7.4. Keep comparisons within a row at the same height."""
     metal = dict(base_color=(0.95, 0.64, 0.54), metalness=1)
@@ -2087,6 +2116,7 @@ FIXTURES = {
     "material-alpha-v1.usda": alpha,
     "material-mtlx-v1.usda": materialx,
     "material-standard-surface-v1.usda": standard_surface,
+    "material-openpbr-v1.usda": open_pbr,
     "material-graphs-v1.usda": graphs,
     "material-gltf-v1.usda": gltf_pbr,
     "material-gltf-extensions-v1.usda": gltf_extensions,

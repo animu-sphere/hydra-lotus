@@ -225,7 +225,7 @@ Snell's law in both directions, absorption at zero, half, full and twice
 the reference depth, and restoration of enclosing media through all
 four levels. Check matched-index delta weights separately.
 
-For the [constant scene subset](../reference/SCENE.md#materialx-openpbr),
+For the [scene subset](../reference/SCENE.md#materialx-openpbr),
 use one instance per solid. Encode the four instance slots plus one
 in a uint4, with zero for unused entries. Recover immutable material
 parameters from the instance table. Both integrators share this stack.
@@ -284,3 +284,22 @@ loss 1 − Δ so a white channel stays white even at K = 1.
 The probe defaults to full darkening. It integrates Fresnel from the
 inside independently for smooth coats over Lambert and for the mixture
 and PDF checks above, including partial and disabled darkening.
+
+## Textured surfaces
+
+Sample the surface parameters at the hit. Use the resolved values
+for the closure, diagnostic outputs, transmission boundary decision and
+stored ReSTIR receiver. OpenPBR reuses Standard Surface texture slots
+2–17 with fuzz in the sheen slots. Slot 18 holds coat darkening. The
+two normal maps use separate tangent frames about the mesh normal.
+Transform the coat normal into the base shading frame before layering.
+The nested medium stack only needs instance IDs because absorption
+colour, depth and the solid's index are constant throughout the volume.
+
+The [OpenPBR fixture](../../validation/materials/material-openpbr-v1.usda)
+compares a bare base, coat, fuzz over coat, a metallic substrate and a
+mapped coat on five spheres. Five cards combine an sRGB palette with
+a raw ramp driving base weight, specular roughness, coat weight, coat
+darkening or fuzz weight. Regenerate with `python scripts/material_fixtures.py write`.
+The Hydra fixture tests compare extraction and GPU images against
+`SetMaterialOpenPbr` in `adapters/common/material_fixtures.cpp`.

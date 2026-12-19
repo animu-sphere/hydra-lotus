@@ -791,6 +791,15 @@ std::string SceneUploadFailure(Lotus::OffscreenRenderer& renderer,
   world.SetMaterial("/textured", open);
   if (auto failure = apply("OpenPBR readback"); !failure.empty())
     return failure;
+  pbr.transmission_depth = 0;
+  const auto open_slots = Lotus::MutableTextureInputs(open);
+  for (std::size_t i = 0; i <= Lotus::kOpenPbrCoatDarkeningSlot; ++i) {
+    if (!open_slots[i]) return "OpenPBR: missing slot " + std::to_string(i);
+    *open_slots[i] = *slots[i];
+  }
+  world.SetMaterial("/textured", open);
+  if (auto failure = apply("OpenPBR texture readback"); !failure.empty())
+    return failure;
   world.SetMaterial("/textured", textured);
   world.RemoveTexture("/radiance");
   if (auto failure = apply("texture removal"); !failure.empty())
@@ -2602,6 +2611,8 @@ std::string NormalMapDiagnosticFailure(const Lotus::FrameSnapshot& snapshot,
   return {};
 }
 
+double FresnelDielectric(double cos_theta, double eta);
+
 std::string NormalMapsFailure(PathScenes& scenes) {
   auto& world = scenes.World();
   world.SetCamera(OrthographicCamera());
@@ -2730,6 +2741,32 @@ std::string NormalMapsFailure(PathScenes& scenes) {
   if (auto failure = scenes.ExpectExact(4, {2, 1, 0.5}); !failure.empty())
     return "mapped mirror: " + failure;
   scenes.Summarize("mapped mirror: exact emissive-wall radiance at 4 spp");
+
+  // Only the coat sees the wall. A black, index-matched substrate leaves
+  // the Fresnel reflection of the smooth tilted coat.
+  Lotus::Material coated;
+  coated.geometry.texcoords = "st";
+  auto& pbr = coated.surface.emplace<Lotus::OpenPbr>();
+  pbr.base_weight = 0;
+  pbr.specular_weight = 0;
+  pbr.coat_ior = 1.5F;
+  pbr.coat_normal_texture = mirror.geometry.normal_texture;
+  pbr.coat_weight_texture = mirror.geometry.normal_texture;
+  pbr.coat_weight_texture->channel = 3;
+  Paint(world, "/plane", coated);
+  const double r = FresnelDielectric(std::sqrt(0.75), 1.5);
+  if (auto failure = scenes.ExpectExact(4, {2 * r, r, 0.5 * r}); !failure.empty())
+    return "OpenPBR coat normal: " + failure;
+
+  world.RemoveMesh("/wall");
+  world.SetEnvironment({1, 1, 1});
+  pbr.coat_weight_texture.reset();
+  pbr.base_color_texture = mirror.geometry.normal_texture;
+  pbr.base_weight_texture = mirror.geometry.normal_texture;
+  Paint(world, "/plane", coated);
+  if (auto failure = scenes.ExpectExact(4, {0.25, 0, 0.5 * std::sqrt(0.75)}); !failure.empty())
+    return "OpenPBR textured diffuse: " + failure;
+  scenes.Summarize("OpenPBR mapped coat reflection and weighted diffuse");
   return {};
 }
 
@@ -3697,9 +3734,12 @@ std::string SetMaterialFixtureScene(
 }
 
 std::string WriteMaterialReference(
-    PathScenes& scenes, const std::filesystem::path& directory) {
+    PathScenes& scenes, const std::filesystem::path& directory, std::string_view selected) {
   scenes.SetLightSampling(Lotus::LightSampling::Bsdf);
+  bool found = false;
   for (const LotusHeadless::MaterialFixture& fixture : LotusHeadless::MaterialFixtures()) {
+    if (!selected.empty() && fixture.id != selected) continue;
+    found = true;
     const std::string stem(fixture.id);
     std::string failure = SetMaterialFixtureScene(scenes, fixture);
     if (failure.empty())
@@ -3707,6 +3747,7 @@ std::string WriteMaterialReference(
           kMaterialReferenceSamples, kMaterialReferenceBatches);
     if (!failure.empty()) return stem + ": " + failure;
   }
+  if (!found) return "unknown material fixture " + std::string(selected);
   return {};
 }
 
@@ -5935,6 +5976,7 @@ int main(int argc, char** argv) {
   std::filesystem::path images;
   std::filesystem::path write_reference;
   std::filesystem::path write_material_reference;
+  std::string_view selected_fixture;
   for (int index = 1; index < argc; ++index) {
     const std::string_view argument(argv[index]);
     if (argument == "--report" && index + 1 < argc) {
@@ -5951,12 +5993,14 @@ int main(int argc, char** argv) {
       write_reference = argv[++index];
     } else if (argument == "--write-material-reference" && index + 1 < argc) {
       write_material_reference = argv[++index];
+      if (index + 1 < argc && !std::string_view(argv[index + 1]).starts_with("--"))
+        selected_fixture = argv[++index];
     } else {
       std::cerr << "usage: lotus-headless [--report <path>] [--install-tree]\n"
                    "           [--reference <directory>] [--assets <directory>]\n"
                    "           [--images <directory>]\n"
                    "       lotus-headless --write-reference <directory>\n"
-                   "       lotus-headless --write-material-reference <directory>\n"
+                   "       lotus-headless --write-material-reference <directory> [fixture-id]\n"
                    "       lotus-headless --benchmark <json-path> [--benchmark-label <identity>]\n"
                    "           [--benchmark-frames <count>] [--benchmark-warmup <count>]\n"
                    "       lotus-headless --benchmark-restir <json-path> [measurement options]\n"
@@ -6005,7 +6049,7 @@ int main(int argc, char** argv) {
     if (!write_material_reference.empty()) {
       std::string failure = scenes.Clear();
       if (failure.empty())
-        failure = WriteMaterialReference(scenes, write_material_reference);
+        failure = WriteMaterialReference(scenes, write_material_reference, selected_fixture);
       if (!failure.empty()) {
         std::cerr << "cannot write the material reference: " << failure << '\n';
         return 1;
