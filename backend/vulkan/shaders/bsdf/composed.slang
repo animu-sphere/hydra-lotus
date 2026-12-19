@@ -169,7 +169,12 @@ public uint ComposedAddSchlick(inout ComposedBuilder builder, Lobe added,
       lobe.compensation =
           SpectrumConstant(1.0) + lobe.color * ((1.0 - e1) / e1);
     }
-    albedo = (lobe.color * (e1 - share) + lobe.f90 * share) *
+    Spectrum grazing = lobe.f90;
+#ifdef LOTUS_OPENPBR
+    // Untinted Schlick bounds the F82 response for lobe selection.
+    if (lobe.type == kGgxF82Lobe) grazing = SpectrumConstant(1.0);
+#endif
+    albedo = (lobe.color * (e1 - share) + grazing * share) *
         lobe.compensation;
   }
   // A mirrored lobe reflects nothing a layer above it would lose.
@@ -256,6 +261,9 @@ public uint ComposedAdd<T : IAlbedoTables>(inout ComposedBuilder builder,
         : SpectrumConstant(0.0);
     return ComposedPush(builder, lobe, SpectrumConstant(0.0), estimate);
   }
+#ifdef LOTUS_OPENPBR
+  case kGgxF82Lobe:
+#endif
   case kGgxSchlickLobe: {
     float e1 = 0.0;
     float share = 0.0;

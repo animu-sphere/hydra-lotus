@@ -140,12 +140,13 @@ struct Program {
   }
   Program& GlossyDiffuse(Rgb base, float weight, float diffuse_roughness,
       Rgb specular, float specular_weight, float roughness, float ior,
-      Normal n = kShadingNormal, ProbeCoat coat = {}, float ambient = 1) {
+      Normal n = kShadingNormal, ProbeCoat coat = {}, float ambient = 1,
+      float metalness = 0) {
     Push(kOpGlossyDiffuse, {base[0], base[1], base[2], weight, diffuse_roughness,
         specular[0], specular[1], specular[2], specular_weight, roughness, ior,
         n[0], n[1], n[2], coat.weight, coat.color[0], coat.color[1],
         coat.color[2], coat.roughness, coat.ior, coat.normal[0], coat.normal[1],
-        coat.normal[2], ambient, coat.darkening});
+        coat.normal[2], ambient, coat.darkening, metalness});
     return *this;
   }
   Program& Eon(Rgb color, float roughness, Normal n = kShadingNormal) {

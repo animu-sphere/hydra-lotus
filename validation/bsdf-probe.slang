@@ -126,13 +126,13 @@ ComposedBuilder ProbeBuilder(float* program, float* table_data, float3 wo) {
       coat.ior = program[at + 20];
       coat.normal = Load3(program + at + 21);
       coat.darkening = program[at + 25];
-      OpenPbrAddGlossyDiffuse(closure, SpectrumFromRgb(Load3(program + at + 1)),
+      OpenPbrAddOpaque(closure, SpectrumFromRgb(Load3(program + at + 1)),
           program[at + 4], program[at + 5],
           SpectrumFromRgb(Load3(program + at + 6)), program[at + 9],
           program[at + 10], program[at + 11], Load3(program + at + 12),
-          coat, program[at + 24], wo, tables);
+          coat, program[at + 24], program[at + 26], wo, tables);
       stack[depth++] = uint2(begin, closure.closure.count);
-      at += 26;
+      at += 27;
     } else if (op == kOpEon) {
       const uint k = ComposedAdd(closure, MakeEonLobe(
           SpectrumFromRgb(Load3(program + at + 1)), program[at + 4],
