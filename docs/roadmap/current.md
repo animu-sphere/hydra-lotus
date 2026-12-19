@@ -87,9 +87,9 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    exercises independent coat normals and textured layers against a
    4096 spp reference. [ReSTIR reuse](../reports/2026-12-19-openpbr-renderer.md#restir-receiver-reconstruction)
    passes with a mapped coat under both integrators. The
-   [Open Chess Set measurements](../reports/2026-12-19-openpbr-renderer.md#open-chess-set-viewport)
-   identify spatial reuse as the largest OpenPBR pass. Profile its
-   receiver evaluations and check quality alongside any speedup.
+   [Open Chess Set measurements](../reports/2026-12-19-openpbr-renderer.md#spatial-target-reuse)
+   show lower spatial cost for parallel lights with byte-identical
+   images. Finite cones still require direction-dependent evaluation.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
    table.
 

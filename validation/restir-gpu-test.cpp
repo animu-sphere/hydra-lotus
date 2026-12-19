@@ -1207,6 +1207,7 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
   f.world.SetLight("/sun", light);
   f.settings.restir_spatial = true;
   double max_error = 0;
+  bool changed_uv = false;
   std::vector<double> temporal_ms, spatial_ms;
   const unsigned frames = profile ? 256 : 18;
   const char* name = integrator == Integrator::Reference ? "Reference" : "Wavefront";
@@ -1236,6 +1237,9 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
       const auto& spatial = r.spatial[slot].reservoir;
       Check(i == 0 || temporal.candidate_count > fresh.candidate_count, "OpenPBR temporal reuse");
       Check(spatial.candidate_count > temporal.candidate_count, "OpenPBR spatial reuse");
+      changed_uv |= spatial.uv != temporal.uv;
+      Check(spatial.selected_target == temporal.selected_target,
+          "parallel light target changed at the same OpenPBR receiver");
       for (int c = 0; c < 3; ++c) {
         const float expected = fresh.contribution[c];
         Check(expected > 0, "OpenPBR fresh contribution");
@@ -1247,6 +1251,7 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
       }
     }
   }
+  Check(changed_uv, "OpenPBR spatial reuse never changed the parallel light UV");
   std::cout << "OpenPBR " << name << " max RGB error=" << max_error;
   if (profile) {
     const auto median = [](std::vector<double>& samples) {
@@ -1258,6 +1263,27 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
               << " spatial=" << median(spatial_ms);
   }
   std::cout << '\n';
+
+  if (profile) return;
+  // A distant light with a finite cone must still use the winning UV.
+  // At 60 degrees half-angle its solid angle is pi, cancelling the
+  // Lambertian 1/pi. Unit blue reflectance leaves just cos(theta).
+  f.world.SetMaterial("/diffuse", Diffuse());
+  light.angle = 120;
+  light.normalize = false;
+  light.radiance = {1, 1, 1};
+  f.world.SetLight("/sun", light);
+  const auto cone = f.Temporal({}, false);
+  const auto& r = cone.restir;
+  Check(r.spatial.size() == 4096 && r.temporal.size() == 4096, "finite cone products");
+  changed_uv = false;
+  for (std::size_t slot = 0; slot < r.spatial.size(); ++slot) {
+    const auto& selected = r.spatial[slot].reservoir;
+    changed_uv |= selected.uv != r.temporal[slot].reservoir.uv;
+    Near(selected.selected_target, 1.0 - 0.5 * selected.uv[0], 2e-6,
+        "finite cone spatial target ignored the selected UV");
+  }
+  Check(changed_uv, "finite cone spatial reuse never changed the UV");
 }
 
 // Reuse must reconstruct the coated dielectric and its underlying sheen
