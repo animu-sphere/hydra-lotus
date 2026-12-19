@@ -6,7 +6,7 @@ to measure.
 
 | Document | Contents |
 | --- | --- |
-| [2026-12-19-openpbr-renderer.md](2026-12-19-openpbr-renderer.md) | OpenPBR furnace and nested absorption checks on both Vulkan integrators, path storage and shader sizes. |
+| [2026-12-19-openpbr-renderer.md](2026-12-19-openpbr-renderer.md) | OpenPBR furnace and nested absorption checks, path storage, shader sizes, ReSTIR cold starts and Open Chess Set viewport measurements. |
 | [2026-12-18-renderer-creation.md](2026-12-18-renderer-creation.md) | Creation time by shader layout, Vulkan validation and image regression. |
 | [2026-12-17-standard-surface-renderer.md](2026-12-17-standard-surface-renderer.md) | Standard Surface renderer checkpoint (LOTUS-MATERIALX-07), GPU readback, furnace, transmission, coated emission, reservoir reuse and remaining acceptance work. |
 | [2026-11-17-gltf-pbr-extensions.md](2026-11-17-gltf-pbr-extensions.md) | glTF PBR extensions (LOTUS-MATERIALX-06): index of refraction, specular, thin transmission, clearcoat with its own normal and sheen in a six-lobe closure held to the node definition, a white furnace and the core's closure at the defaults; the sheen lobe and its table, translation of the nine inputs, `material-gltf-extensions-v1` matched headless and through Hydra, shader sizes and record growth, and seven accepted changes to the contract. |

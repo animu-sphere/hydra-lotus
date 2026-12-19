@@ -85,8 +85,11 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    [GPU checks](../reports/2026-12-19-openpbr-renderer.md) cover white
    furnaces and absorption in nested solids. The [fixture](../design/OPENPBR.md#textured-surfaces)
    exercises independent coat normals and textured layers against a
-   4096 spp reference. Measure performance and memory and check
-   OpenPBR reservoir reuse.
+   4096 spp reference. [ReSTIR reuse](../reports/2026-12-19-openpbr-renderer.md#restir-receiver-reconstruction)
+   passes with a mapped coat under both integrators. The
+   [Open Chess Set measurements](../reports/2026-12-19-openpbr-renderer.md#open-chess-set-viewport)
+   identify spatial reuse as the largest OpenPBR pass. Profile its
+   receiver evaluations and check quality alongside any speedup.
 10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
    table.
 

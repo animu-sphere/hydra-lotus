@@ -4,10 +4,12 @@
 #include "../adapters/common/reference.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <vector>
 
 namespace {
 using namespace Lotus;
@@ -1173,6 +1175,91 @@ void BsdfPartition(OffscreenRenderer& renderer, Integrator integrator) {
   std::cout << "BSDF partition: independent fresh RGB, 3 proposals x 4 modes; 3 reuse frames PASS\n";
 }
 
+// With one delta light every candidate has the same direction. Re-evaluating
+// it on the stored receiver must recover the fresh hit's RGB, even when the
+// coat has its own normal and the layers have different tints.
+void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profile = false) {
+  Fixture f(renderer, integrator, 64);
+  PlaneWorld(f.world);
+  auto plane = kPlane;
+  plane.texcoords["st"] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+  f.world.SetMesh("/plane", plane, {});
+  f.world.SetTexture("/tilt", Texture{1, 1, TextureFormat::Rgba8Unorm, {128, 0, 221, 153}});
+  Material material;
+  material.geometry.texcoords = "st";
+  auto& surface = material.surface.emplace<OpenPbr>();
+  surface.base_color = {0.2F, 0.6F, 0.8F};
+  surface.base_diffuse_roughness = 0.8F;
+  surface.base_metalness = 0.4F;
+  surface.specular_roughness = 0.45F;
+  surface.coat_normal_texture = TextureInput{"/tilt", 0, TextureWrap::Clamp, TextureWrap::Clamp};
+  surface.coat_weight_texture = surface.coat_normal_texture;
+  surface.coat_weight_texture->channel = 3;
+  surface.coat_roughness = 0.35F;
+  surface.coat_color = {0.9F, 0.7F, 0.5F};
+  surface.fuzz_weight = 0.7F;
+  surface.fuzz_color = {0.3F, 0.6F, 0.9F};
+  f.world.SetMaterial("/diffuse", material);
+  Light light;
+  light.shape = LightShape::Distant;
+  light.angle = 0;
+  light.radiance = {1, 2, 3};
+  f.world.SetLight("/sun", light);
+  f.settings.restir_spatial = true;
+  double max_error = 0;
+  std::vector<double> temporal_ms, spatial_ms;
+  const unsigned frames = profile ? 256 : 18;
+  const char* name = integrator == Integrator::Reference ? "Reference" : "Wavefront";
+  for (unsigned i = 0; i < frames; ++i) {
+    const auto start = std::chrono::system_clock::now();
+    const auto frame = f.Temporal();
+    const auto& r = frame.restir;
+    if (profile) {
+      using namespace std::chrono;
+      Check(r.timestamp_available, "OpenPBR profiling requires GPU timestamps");
+      std::cout << "sample," << name << ',' << i << ','
+                << duration_cast<milliseconds>(start.time_since_epoch()).count() << ','
+                << duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count() << ','
+                << r.temporal_gpu_ms << ',' << r.spatial_gpu_ms << '\n';
+    }
+    Check(r.initial.size() == 4096 && r.temporal.size() == 4096 && r.spatial.size() == 4096 &&
+        r.history_available == (i != 0), "OpenPBR reservoir products");
+    Check(r.reservoir_bytes == 928 * r.initial.size(), "OpenPBR reservoir memory");
+    // Keep the cold samples in the trace, out of the timing summary.
+    if (profile && i >= frames / 2) {
+      temporal_ms.push_back(r.temporal_gpu_ms);
+      spatial_ms.push_back(r.spatial_gpu_ms);
+    }
+    for (std::size_t slot = 0; slot < r.initial.size(); ++slot) {
+      const auto& fresh = r.initial[slot];
+      const auto& temporal = r.temporal[slot].reservoir;
+      const auto& spatial = r.spatial[slot].reservoir;
+      Check(i == 0 || temporal.candidate_count > fresh.candidate_count, "OpenPBR temporal reuse");
+      Check(spatial.candidate_count > temporal.candidate_count, "OpenPBR spatial reuse");
+      for (int c = 0; c < 3; ++c) {
+        const float expected = fresh.contribution[c];
+        Check(expected > 0, "OpenPBR fresh contribution");
+        for (const auto* reused : {&temporal, &spatial}) {
+          const double value = reused->contribution[c];
+          Near(value, expected, 2e-5, "OpenPBR reused RGB");
+          max_error = std::max(max_error, std::abs(value - expected));
+        }
+      }
+    }
+  }
+  std::cout << "OpenPBR " << name << " max RGB error=" << max_error;
+  if (profile) {
+    const auto median = [](std::vector<double>& samples) {
+      std::sort(samples.begin(), samples.end());
+      const auto n = samples.size();
+      return (samples[(n - 1) / 2] + samples[n / 2]) / 2;
+    };
+    std::cout << " second-half median GPU ms temporal=" << median(temporal_ms)
+              << " spatial=" << median(spatial_ms);
+  }
+  std::cout << '\n';
+}
+
 // Reuse must reconstruct the coated dielectric and its underlying sheen
 // from the stored terms, even on frames with both reuse passes active.
 void StandardSurfaceFurnace(OffscreenRenderer& renderer, Integrator integrator) {
@@ -1500,21 +1587,31 @@ int main(int argc, char** argv) try {
   if (!renderer->RayQueryCapability().available) {
     std::cout << "SKIP: " << renderer->RayQueryCapability().detail << '\n'; return 77;
   }
-  if (argc > 3 && std::string(argv[3]) == "--standard-only") {
-    StandardSurfaceFurnace(*renderer, Integrator::Reference);
-    renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
-    Check(renderer != nullptr, detail.c_str());
-    StandardSurfaceFurnace(*renderer, Integrator::Wavefront);
-    std::cout << "PASS: Standard Surface temporal and spatial reuse under both integrators\n";
+  const std::string mode = argc > 3 ? argv[3] : "";
+  const bool profile = mode == "--openpbr-profile" || mode == "--openpbr-profile-reverse";
+  if (mode == "--standard-only" || mode == "--openpbr-only" || profile) {
+    std::array order{Integrator::Reference, Integrator::Wavefront};
+    if (mode == "--openpbr-profile-reverse") std::swap(order[0], order[1]);
+    if (profile) std::cout << "sample,integrator,frame,start_ms,end_ms,temporal_ms,spatial_ms\n";
+    for (auto integrator : order) {
+      if (integrator != order.front()) {
+        renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
+        Check(renderer != nullptr, detail.c_str());
+      }
+      if (mode == "--standard-only") StandardSurfaceFurnace(*renderer, integrator);
+      else OpenPbrReuse(*renderer, integrator, profile);
+    }
+    std::cout << "PASS: " << (mode == "--standard-only" ? "Standard Surface" : "OpenPBR")
+              << " temporal and spatial reuse under both integrators\n";
     return 0;
   }
   for (auto integrator : {Integrator::Reference, Integrator::Wavefront}) {
     // Fresh scene extraction and renderer ownership for each independent fixture.
-    const unsigned first_test = argc > 3 && std::string(argv[3]) == "--bsdf-only" ? 27U :
-        argc > 3 && std::string(argv[3]) == "--visibility-only" ? 25U :
-        argc > 3 && std::string(argv[3]) == "--spatial-only" ? 11U :
-        argc > 3 && std::string(argv[3]) == "--mirrors-only" ? 31U : 0U;
-    for (unsigned test = first_test; test < 33; ++test) {
+    const unsigned first_test = mode == "--bsdf-only" ? 27U :
+        mode == "--visibility-only" ? 25U :
+        mode == "--spatial-only" ? 11U :
+        mode == "--mirrors-only" ? 31U : 0U;
+    for (unsigned test = first_test; test < 34; ++test) {
       renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
       Check(renderer != nullptr, detail.c_str());
       if (test == 0) Arithmetic(*renderer, integrator);
@@ -1548,12 +1645,13 @@ int main(int argc, char** argv) try {
       if (test == 28) GlossyFurnace(*renderer, integrator);
       if (test == 29) EmissiveLifecycle(*renderer, integrator, false);
       if (test == 30) EmissiveLifecycle(*renderer, integrator, true);
-      if (test == 32) StandardSurfaceFurnace(*renderer, integrator);
       if (test == 31) {
         auto lazy = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
         Check(lazy != nullptr, detail.c_str());
         MirrorLifecycle(*renderer, *lazy, integrator);
       }
+      if (test == 32) StandardSurfaceFurnace(*renderer, integrator);
+      if (test == 33) OpenPbrReuse(*renderer, integrator);
     }
   }
   std::cout << "PASS: initial, temporal and spatial reservoirs under both integrators\n";
