@@ -102,6 +102,19 @@ For coverage w in [0, 1], interpolate the base ratio as
 (1 − w) b/a + w b/c before applying specular weight. Both portions
 share this approximation, so the builder needs only one base.
 
+For base specular roughness r and coat roughness s, use the
+[OpenPBR roughening approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/roughening).
+The two crossings of the coat each add one slope variance. Clamp the
+fully covered result before interpolating in roughness space.
+
+```text
+covered = min(1, r^4 + 2 s^4)^(1/4)
+base GGX alpha = ((1 − w) r + w covered)^2
+```
+
+Both portions share this alpha. Leave EON diffuse roughness unchanged.
+At c = a skip roughening because the outer interface is absent.
+
 Let G be untinted compensated GGX reflection with ratio c/a, its own
 normal and alpha equal to squared coat roughness. For its directional
 albedo A and normal-incidence round-trip transmittance C = `coat_color`,
@@ -113,12 +126,13 @@ w G + ((1 − w) + w C (1 − A)) glossy_diffuse
 
 Compute A before scaling G. At c = a omit G and retain absorption.
 Fuzz attenuates the entire result. This approximation takes C as
-constant and leaves base roughness unchanged. Angular absorption,
+constant. Angular absorption,
 internal reflection darkening and refraction through the coat remain
 open.
 
 The probe compares values with an explicit mixture of covered and
 uncovered slabs, including a tilted coat, non-air surroundings and
-index matches. The PDF reference combines the two base weights before
+index matches, a smooth coat and saturation at partial coverage.
+The PDF reference combines the two base weights before
 applying the per-lobe selection floor. White furnace and sampling checks exercise fuzz above
 a half-covered white base with both GGX lobes active.

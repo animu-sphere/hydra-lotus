@@ -1127,29 +1127,38 @@ int CheckGlossyDiffuse() {
   return 0;
 }
 
+float CoatedRoughness(double base, double coat, double weight) {
+  const double covered = std::pow(std::pow(base, 4) + 2 * std::pow(coat, 4), 0.25);
+  return float((1 - weight) * base + weight * std::min(1.0, covered));
+}
+
 int CheckOpenPbrCoat() {
   // Compare the compact closure with an explicit mix of bare and coated
-  // slabs. Both branches use the same coverage-averaged base IOR.
+  // slabs. Both branches share the effective base IOR and roughness.
   struct Case {
     float weight, ambient, coat, expected_eta;
+    float roughness = 0.35f;
   };
   for (const Case c : {Case{0, 1, 2, 1.5f}, Case{0.5f, 1, 2, 1.125f},
            Case{1, 1, 1.5f, 1}, Case{1, 1, 2, 0.75f},
+           Case{1, 1, 2, 0.75f, 0}, Case{0.5f, 1, 2, 1.125f, 1},
            Case{0.5f, 1.25f, 1.25f, 1.2f}, Case{0.5f, 1.25f, 1.5f, 1.1f}}) {
     const Normal n = Tilted(12);
     lotus::Program slab;
     slab.GlossyDiffuse(kTint, 1, 0.8f, kWhite, 1, 0.5f, 1.5f,
-        lotus::kShadingNormal, {c.weight, kTint, 0.35f, c.coat, n}, c.ambient);
+        lotus::kShadingNormal, {c.weight, kTint, c.roughness, c.coat, n}, c.ambient);
     Piece bare = Eon(kTint, 0.8f);
     if (c.expected_eta != 1) {
-      bare = LayerOf(Dielectric(c.expected_eta, kWhite, 0.5f,
+      const float r = c.coat == c.ambient ? 0.5f :
+          CoatedRoughness(0.5, c.roughness, c.weight);
+      bare = LayerOf(Dielectric(c.expected_eta, kWhite, r,
           lotus::kScatterReflect, false, true), bare);
     }
     Piece coated = bare;
     coated.program.Scale(kTint);
     Piece top;
     if (c.coat != c.ambient) {
-      top = Dielectric(c.coat / c.ambient, kWhite, 0.35f,
+      top = Dielectric(c.coat / c.ambient, kWhite, c.roughness,
           lotus::kScatterReflect, false, true, n);
       coated = LayerOf(top, coated);
     }
@@ -1465,8 +1474,11 @@ std::vector<Composed> ComposedGrid() {
     layered("fuzz-eon", text, Fuzz(kWhite, r), slab,
         Energy::kFurnace, kLayerFurnace);
     // Half coverage gives a base ratio of (1.8 + 1.8/1.5)/2 = 1.5.
+    const Piece rough_base = LayerOf(Dielectric(1.5f, kWhite,
+        CoatedRoughness(0.3, r, 0.5), lotus::kScatterReflect, false, true),
+        Eon(kWhite, r));
     Piece coated = LayerOf(Dielectric(1.5f, kWhite, r, lotus::kScatterReflect,
-        false, true), slab);
+        false, true), rough_base);
     coated.program = lotus::Program{};
     coated.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.8f,
         lotus::kShadingNormal, {0.5f, kWhite, r, 1.5f});

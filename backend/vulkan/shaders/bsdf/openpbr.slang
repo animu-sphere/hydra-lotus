@@ -45,9 +45,17 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
   const uint begin = builder.closure.count;
   const float eta = OpenPbrSpecularEta(relative_ior, specular_weight);
   if (eta != 1.0) {
+    float alpha = specular_roughness * specular_roughness;
+    if (coat.weight > 0.0 && coat.ior != ambient_ior && coat.roughness > 0.0) {
+      // Two passes through the coat add two slope variances. Interpolate
+      // coverage in perceptual roughness before converting back to GGX alpha.
+      const float coat_alpha = coat.roughness * coat.roughness;
+      const float variance = min(1.0, alpha * alpha + 2.0 * coat_alpha * coat_alpha);
+      const float roughness = lerp(specular_roughness, sqrt(sqrt(variance)), coat.weight);
+      alpha = roughness * roughness;
+    }
     ComposedAdd(builder, MakeGgxDielectricLobe(eta, specular_color,
-        specular_roughness * specular_roughness, kScatterReflect, false,
-        normal, true), wo, tables);
+        alpha, kScatterReflect, false, normal, true), wo, tables);
   }
   if (base_weight > 0.0) {
     const uint base = ComposedAdd(builder,
