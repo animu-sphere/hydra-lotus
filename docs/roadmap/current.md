@@ -76,9 +76,9 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    migrated fixtures and new references. The acceptance report is pending.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base. The CPU
    probe exercises [fuzz over a weighted coat and glossy-diffuse base](../design/OPENPBR.md),
-   including EON, partial coverage, coat roughening, angular absorption and
-   specular IOR modulation.
-   Resolve coat darkening, refraction, metal, transmission and remaining
+   including EON, partial coverage, coat roughening, angular absorption,
+   internal reflection darkening and specular IOR modulation.
+   Resolve coat refraction, metal, transmission and remaining
    inputs, then connect the IR, Hydra reader, both
    integrators and fixtures. The probe alone does not establish support
    for rendering OpenPBR materials.

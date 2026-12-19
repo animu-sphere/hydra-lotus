@@ -5,6 +5,7 @@ module openpbr;
 import bsdf.albedo;
 import bsdf.composed;
 import bsdf.lobes;
+import bsdf.preview;
 import common.spectrum;
 
 // eta is relative to the surrounding medium. Scale normal-incidence
@@ -23,6 +24,39 @@ public struct OpenPbrCoat {
   public float roughness;
   public float ior;
   public float3 normal;
+  public float darkening;
+}
+
+// Cosine-weighted Fresnel average from inside the coat. Integrate from
+// the less dense side to avoid the critical angle, then use reciprocity.
+float OpenPbrInternalReflection(float eta) {
+  const float index = max(eta, 1.0 / eta);
+  // Eight-point Gauss-Legendre rule on [0, 1].
+  const float nodes[4] = {0.01985507, 0.10166676, 0.23723380, 0.40828268};
+  const float weights[4] = {0.05061427, 0.11119052, 0.15685332, 0.18134189};
+  float average = 0.0;
+  [unroll]
+  for (int i = 0; i < 4; ++i) {
+    const float t = nodes[i];
+    average += 2.0 * weights[i] * (t * FresnelDielectric(t, index) +
+        (1.0 - t) * FresnelDielectric(1.0 - t, index));
+  }
+  return eta > 1.0 ? 1.0 - (1.0 - average) / (eta * eta) : average;
+}
+
+Spectrum OpenPbrDarkening(OpenPbrCoat coat, float coat_eta, float3 wo,
+    float base_eta, float roughness, Spectrum specular, Lobe diffuse,
+    float base_weight) {
+  // Estimate the normal-incidence slab albedo before coat absorption.
+  const float f0 = FresnelDielectric(1.0, base_eta);
+  const Spectrum albedo = f0 * specular +
+      ((1.0 - f0) * base_weight) * PrepareEon(diffuse, 1.0);
+  const float r = lerp(1.0, roughness, f0);
+  const float k = lerp(FresnelDielectric(dot(wo, coat.normal), coat_eta),
+      OpenPbrInternalReflection(coat_eta), r);
+  // Write 1 - Delta as a loss so white stays white even at K = 1.
+  const float3 loss = k * (1.0 - saturate(SpectrumToRgb(albedo)));
+  return SpectrumFromRgb(1.0 - coat.darkening * loss / max(1.0 - k + loss, 1e-8));
 }
 
 // All indices are absolute. Append after any outer fuzz lobe.
@@ -57,9 +91,10 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
     ComposedAdd(builder, MakeGgxDielectricLobe(eta, specular_color,
         alpha, kScatterReflect, false, normal, true), wo, tables);
   }
+  const Lobe diffuse = MakeEonLobe(base_color, diffuse_roughness, normal);
   if (base_weight > 0.0) {
     const uint base = ComposedAdd(builder,
-        MakeEonLobe(base_color, diffuse_roughness, normal), wo, tables);
+        diffuse, wo, tables);
     ComposedScale(builder, base, base + 1, SpectrumConstant(base_weight));
     if (base > begin) {
       ComposedLayer(builder, begin, base, base + 1, wo);
@@ -67,8 +102,12 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
   }
   if (coat.weight > 0.0) {
     // Only the covered fraction sees absorption and interface loss.
-    const Spectrum through = SpectrumSaturate(SpectrumConstant(1.0) -
+    Spectrum through = SpectrumSaturate(SpectrumConstant(1.0) -
         ComposedAlbedo(builder, top, begin, wo));
+    if (coat.darkening > 0.0 && coat.ior != ambient_ior) {
+      through = through * OpenPbrDarkening(coat, coat.ior / ambient_ior, wo,
+          eta, specular_roughness, specular_color, diffuse, base_weight);
+    }
 #if LOTUS_COMPOSED_FULL
     // coat_color is the round trip at normal incidence. Attenuation
     // expects the transmittance for one crossing.

@@ -262,7 +262,8 @@ the only one the models' specifications name; a lobe has at most one.
 For partial [OpenPBR coat coverage](OPENPBR.md#coat-over-glossy-diffuse),
 store the bare and covered weights with the attenuation and evaluate
 `bare + covered × A_k`. The covered weight includes the outgoing
-interface throughput. Only the path-length factor is symmetric when
+interface throughput and [internal reflection darkening](OPENPBR.md#coat-darkening).
+Only the path-length factor is symmetric when
 rebuilding the closure for the opposite direction.
 
 ### 5.5 Sampling

@@ -115,6 +115,7 @@ struct ProbeCoat {
   float roughness = 0;
   float ior = 1.5f;
   Normal normal = kShadingNormal;
+  float darkening = 1;
 };
 
 struct Program {
@@ -144,7 +145,7 @@ struct Program {
         specular[0], specular[1], specular[2], specular_weight, roughness, ior,
         n[0], n[1], n[2], coat.weight, coat.color[0], coat.color[1],
         coat.color[2], coat.roughness, coat.ior, coat.normal[0], coat.normal[1],
-        coat.normal[2], ambient});
+        coat.normal[2], ambient, coat.darkening});
     return *this;
   }
   Program& Eon(Rgb color, float roughness, Normal n = kShadingNormal) {

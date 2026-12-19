@@ -125,15 +125,15 @@ the refracted path lengths from [layer attenuation](LAYERED_BSDF.md#54-attenuati
 ```text
 L(μ) = 1 / sqrt(max(1e-8, 1 − (a/c)² (1 − μ²)))
 B = C^((L(μi) + L(μo)) / 2)
-w G + ((1 − w) + w B (1 − A)) glossy_diffuse
+w G + ((1 − w) + w B (1 − A) D) glossy_diffuse
 ```
 
 Compute A before scaling G. At c = a omit G and retain absorption.
 Fuzz attenuates the entire result. For sampling probabilities estimate
 B with both directions set to the outgoing direction. The CPU probe
 enables full attenuation. Closures built without `LOTUS_COMPOSED_FULL`
-retain B = C. Internal reflection darkening and refraction of the
-directions used to evaluate the base remain open.
+retain B = C. D accounts for internal reflections as described below.
+Refraction of the directions used to evaluate the base remains open.
 
 The probe compares values with an explicit mixture of covered and
 uncovered slabs, including a tilted coat, non-air surroundings and
@@ -142,3 +142,28 @@ The PDF reference combines the two base weights before
 applying the per-lobe selection floor. Check the normal-incidence tint,
 the energy bound and sampling with an absorbing coat, and a white
 furnace with fuzz above a half-covered base with both GGX lobes active.
+
+## Coat darkening
+
+Use the [OpenPBR internal reflection approximation](https://academysoftwarefoundation.github.io/OpenPBR/#model/coat/darkening)
+on the covered base only. Approximate the base interface by its smooth
+normal reflectance f after IOR and specular weight modulation. Use the
+original specular roughness r and the EON normal albedo E to estimate
+the return probability K and the RGB base albedo R.
+
+```text
+R = f specular_color + (1 − f) base_weight E
+K = lerp(Fresnel(μo, c/a), internal_average, lerp(1, r, f))
+Δ = (1 − K) / (1 − K R)
+D = lerp(1, Δ, coat_darkening)
+```
+
+Compute the cosine-weighted Fresnel average from the less dense side
+by eight-point Gauss–Legendre quadrature. For c > a, convert the
+result H to the internal average 1 − (1 − H)(a/c)². Otherwise use H
+directly. At index match or zero darkening use D = 1. Evaluate the
+loss 1 − Δ so a white channel stays white even at K = 1.
+
+The probe defaults to full darkening. It integrates Fresnel from the
+inside independently for smooth coats over Lambert and for the mixture
+and PDF checks above, including partial and disabled darkening.
