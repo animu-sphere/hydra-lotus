@@ -1144,6 +1144,34 @@ double InternalCoatAverage(double eta) {
   return result;
 }
 
+int CheckOpenPbrTransmission() {
+  for (float t : {0.4f, 1.f}) {
+    for (float m : {0.f, 0.3f, 1.f}) {
+      lotus::Program slab;
+      slab.GlossyDiffuse(kTint, 0.8f, 0.5f, kTint, 0.25f, 0.6f, 1.5f,
+          lotus::kShadingNormal, {}, 1, m, t, kTransmissionTint);
+      // Half the signed Fresnel amplitude gives eta = 11/9.
+      const Piece glass = Dielectric(11.f / 9, kTransmissionTint, 0.6f,
+          lotus::kScatterTransmit, false, false);
+      for (float mu : {0.5f, 1.f}) {
+        const auto wo = WoOf(mu);
+        const Vec3 wi{-0.6, 0, -0.8};
+        const auto f = EvaluateCode(slab.Code(), wo, wi);
+        const auto g = EvaluateCode(glass.program.Code(), wo, wi);
+        for (int k = 0; k < 3; ++k) {
+          const double expected = t * (1 - m) * g.value[k];
+          if (!(std::abs(f.value[k] - expected) < 2e-5 * (1 + expected))) {
+            std::fprintf(stderr, "OpenPBR transmission %g metal %g mu %g "
+                "channel %d: %g vs %g\n", t, m, mu, k, f.value[k], expected);
+            return 1;
+          }
+        }
+      }
+    }
+  }
+  return 0;
+}
+
 int CheckOpenPbrMetal() {
   constexpr Rgb f0{0.4f, 0.25f, 0.1f};
   const Piece reference = Schlick(f0, kWhite, 0.6f, true);
@@ -1586,6 +1614,22 @@ std::vector<Composed> ComposedGrid() {
     }
   }
 
+  for (float r : {0.f, 0.3f, 0.6f, 1.f}) {
+    for (float eta : {1.f, 1.5f}) {
+      std::snprintf(text, sizeof(text), "roughness %.2f eta %.2f", r, eta);
+      Piece glass = Dielectric(eta, kTransmissionTint, r,
+          lotus::kScatterTransmit, false, false);
+      if (eta != 1) {
+        glass = Join(Dielectric(eta, kWhite, r, lotus::kScatterReflect,
+            false, true), glass);
+      }
+      glass.program = lotus::Program{};
+      glass.program.GlossyDiffuse(kWhite, 1, 0, kWhite, 1, r, eta,
+          lotus::kShadingNormal, {}, 1, 0, 1, kTransmissionTint);
+      add("openpbr-glass", text, glass, Energy::kBound, kBoundTolerance, false);
+    }
+  }
+
   // OpenPBR diffuse base and outer layer. Only the LTC depends on
   // outgoing angle in a non-reciprocal way.
   for (float r : {0.3f, 0.6f, 1.0f}) {
@@ -1634,6 +1678,16 @@ std::vector<Composed> ComposedGrid() {
         lotus::kShadingNormal, {0.5f, kWhite, r, 1.5f}, 1, 0.4f);
     layered("fuzz-coat-metal", text, Fuzz(kWhite, r), mixed,
         Energy::kFurnace, kLayerFurnace);
+    Piece transmitting = Join(coated, Dielectric(1.5f, kTransmissionTint,
+        CoatedRoughness(0.3, r, 0.5), lotus::kScatterTransmit, false, false));
+    transmitting = Join(transmitting, Schlick(kTint, kWhite,
+        CoatedRoughness(0.3, r, 0.5), true));
+    transmitting.program = lotus::Program{};
+    transmitting.program.GlossyDiffuse(kTint, 1, r, kWhite, 1, 0.3f, 1.8f,
+        lotus::kShadingNormal, {0.5f, kTint, r, 1.5f}, 1, 0.4f, 0.5f,
+        kTransmissionTint);
+    layered("fuzz-coat-glass", text, Fuzz(kWhite, r), transmitting,
+        Energy::kBound, kBoundTolerance);
   }
 
   // The sheen alone, and over a white base. Its roughness is the lobe's
@@ -3784,6 +3838,7 @@ int main(int argc, char** argv) {
   if (!composed.empty()) {
     failed += CheckEon();
     failed += CheckGlossyDiffuse();
+    failed += CheckOpenPbrTransmission();
     failed += CheckOpenPbrMetal();
     failed += CheckOpenPbrCoat();
     failed += CheckFuzz();
