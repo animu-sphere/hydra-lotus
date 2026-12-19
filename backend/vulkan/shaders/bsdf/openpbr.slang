@@ -22,6 +22,43 @@ public float OpenPbrSpecularEta(float eta, float weight) {
   return (1.0 + e) / (1.0 - e);
 }
 
+// A homogeneous, purely absorbing solid. Depth and ray length use
+// the same scene units. Depth zero means surface tint only.
+public struct OpenPbrMedium {
+  public Spectrum color;
+  public float depth;
+}
+
+public OpenPbrMedium OpenPbrVacuum() {
+  OpenPbrMedium medium;
+  medium.color = SpectrumConstant(1.0);
+  medium.depth = 0.0;
+  return medium;
+}
+
+// Update only after a successful BSDF sample. A reflection, including
+// total internal reflection, retains the medium of the incoming ray.
+// This assumes a single closed solid surrounded by vacuum.
+public void OpenPbrCrossBoundary(inout OpenPbrMedium current,
+    OpenPbrMedium interior, bool entering, bool transmitted) {
+  if (!transmitted) return;
+  current = entering ? interior : OpenPbrVacuum();
+}
+
+public Spectrum OpenPbrTransmittance(OpenPbrMedium medium, float distance) {
+  if (medium.depth <= 0.0 || distance <= 0.0) return SpectrumConstant(1.0);
+  // Beer-Lambert in reference-colour form. Handle black and white
+  // explicitly even if distance / depth underflows or overflows.
+  const float3 c = saturate(SpectrumToRgb(medium.color));
+  const float ratio = distance / medium.depth;
+  float3 result;
+  [unroll]
+  for (int i = 0; i < 3; ++i) {
+    result[i] = c[i] == 0.0 || c[i] == 1.0 ? c[i] : pow(c[i], ratio);
+  }
+  return SpectrumFromRgb(result);
+}
+
 public struct OpenPbrCoat {
   public float weight;
   public Spectrum color;
@@ -70,7 +107,7 @@ public void OpenPbrAddBase<T : IAlbedoTables>(
     float diffuse_roughness, Spectrum specular_color, float specular_weight,
     float specular_roughness, float ior, float3 normal, OpenPbrCoat coat,
     float ambient_ior, float metalness, float transmission,
-    Spectrum transmission_color, float3 wo,
+    OpenPbrMedium interior, float3 wo,
     T tables) {
   const uint top = builder.closure.count;
   float relative_ior = ior / ambient_ior;
@@ -117,8 +154,10 @@ public void OpenPbrAddBase<T : IAlbedoTables>(
   // Transmission already includes its Fresnel complement. At depth
   // zero only transmission_color tints the refracted light.
   if (metalness < 1.0 && transmission > 0.0) {
+    Spectrum tint = interior.color;
+    if (interior.depth > 0.0) tint = SpectrumConstant(1.0);
     const uint glass = ComposedAdd(builder, MakeGgxDielectricLobe(eta,
-        transmission_color, alpha, kScatterTransmit, false, normal, false),
+        tint, alpha, kScatterTransmit, false, normal, false),
         wo, tables);
     ComposedScale(builder, glass, glass + 1, SpectrumConstant(transmission));
   }

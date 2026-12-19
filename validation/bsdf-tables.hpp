@@ -21,6 +21,8 @@ void LotusProbeComposedEvaluate(float* program, float* tables, float* wo,
     float* wi, float* result);
 std::int32_t LotusProbeComposedSample(float* program, float* tables, float* wo,
     float* u, float* result);
+void LotusProbeOpenPbrSegment(float* current, float* interior,
+    std::int32_t entering, std::int32_t transmitted, float distance, float* result);
 void LotusProbeComposedAlbedo(float* program, float* tables, float* wo,
     float* result);
 void LotusProbeAlbedoLayout(std::int32_t* result);
@@ -142,13 +144,14 @@ struct Program {
       Rgb specular, float specular_weight, float roughness, float ior,
       Normal n = kShadingNormal, ProbeCoat coat = {}, float ambient = 1,
       float metalness = 0, float transmission = 0,
-      Rgb transmission_color = {1, 1, 1}) {
+      Rgb transmission_color = {1, 1, 1}, float transmission_depth = 0) {
     Push(kOpGlossyDiffuse, {base[0], base[1], base[2], weight, diffuse_roughness,
         specular[0], specular[1], specular[2], specular_weight, roughness, ior,
         n[0], n[1], n[2], coat.weight, coat.color[0], coat.color[1],
         coat.color[2], coat.roughness, coat.ior, coat.normal[0], coat.normal[1],
         coat.normal[2], ambient, coat.darkening, metalness, transmission,
-        transmission_color[0], transmission_color[1], transmission_color[2]});
+        transmission_color[0], transmission_color[1], transmission_color[2],
+        transmission_depth});
     return *this;
   }
   Program& Eon(Rgb color, float roughness, Normal n = kShadingNormal) {

@@ -172,13 +172,44 @@ Metal replaces a fraction m of the entire dielectric, so the resulting
 transmission weight is (1 − m)t. Estimate the albedo for coat darkening
 with only the remaining diffuse fraction. The probe uses the existing
 two-direction coat attenuation approximation for the entire base.
-This tests a single interface. Positive-depth absorption, volume
-scattering and tracking the interior medium remain outside this probe.
+This tests a single interface. The segment probe below handles absorption.
 
 The tests compare transmitted values against a separate GGX lobe with
 a known modulated IOR, including fractional and full metal coverage.
 They exercise smooth and rough glass, index matching and the six-lobe
 combination of fuzz, coat, reflection, EON, refraction and metal.
+
+## Absorption in a solid
+
+For positive transmission_depth D and zero scattering, interpret
+transmission_color C as the transmittance over D scene units, following
+the [OpenPBR translucent base](https://academysoftwarefoundation.github.io/OpenPBR/#model/basesubstrate/translucentbase).
+Use white for the transmission lobe at both boundaries. Apply
+Beer–Lambert attenuation to throughput once per interior ray segment
+of length d, before accumulating light at its endpoint.
+
+```text
+T(d) = C^(d / D)
+T(0) = 1
+T(a + b) = T(a) T(b)
+```
+
+A black channel absorbs completely over any positive distance. A white
+channel passes unchanged. For D = 0, segment transmittance is always
+one and the interface carries the tint described above.
+
+The probe assumes one closed solid in vacuum. Start in vacuum, update
+the medium only on successful transmission, and use the geometric
+boundary orientation to distinguish entry and exit. Retain the entry
+parameters across internal reflections and restore vacuum on exit.
+Distances must use the same units as D. The CPU test supplies boundary
+orientations and distances explicitly. It checks matched-index delta
+weights, zero length, half, full and twice the reference depth, and
+reflection on either side of the boundary.
+
+Scene integration, nested solids, scattering and camera starts inside
+a medium are still open. This experiment leaves the existing
+[dielectric transmission contract](TRANSMISSION.md) unchanged.
 
 ## Metal
 

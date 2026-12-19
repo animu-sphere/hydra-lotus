@@ -32,6 +32,23 @@ void Store3(float3 value, float* v) {
   v[2] = value.z;
 }
 
+OpenPbrMedium LoadMedium(float* data) {
+  OpenPbrMedium medium;
+  medium.color = SpectrumFromRgb(Load3(data));
+  medium.depth = data[3];
+  return medium;
+}
+
+// Cross a boundary then traverse the outgoing segment.
+__extern_cpp export void LotusProbeOpenPbrSegment(float* current, float* interior,
+    int entering, int transmitted, float distance, float* result) {
+  OpenPbrMedium medium = LoadMedium(current);
+  OpenPbrCrossBoundary(medium, LoadMedium(interior), entering != 0, transmitted != 0);
+  Store3(SpectrumToRgb(OpenPbrTransmittance(medium, distance)), result);
+  Store3(SpectrumToRgb(medium.color), current);
+  current[3] = medium.depth;
+}
+
 // result: BsdfEvaluate's RGB, then BsdfPdf.
 __extern_cpp export void LotusProbeEvaluate(float* material, float* wo,
     float* wi, float* result) {
@@ -131,9 +148,9 @@ ComposedBuilder ProbeBuilder(float* program, float* table_data, float3 wo) {
           SpectrumFromRgb(Load3(program + at + 6)), program[at + 9],
           program[at + 10], program[at + 11], Load3(program + at + 12),
           coat, program[at + 24], program[at + 26], program[at + 27],
-          SpectrumFromRgb(Load3(program + at + 28)), wo, tables);
+          LoadMedium(program + at + 28), wo, tables);
       stack[depth++] = uint2(begin, closure.closure.count);
-      at += 31;
+      at += 32;
     } else if (op == kOpEon) {
       const uint k = ComposedAdd(closure, MakeEonLobe(
           SpectrumFromRgb(Load3(program + at + 1)), program[at + 4],
