@@ -1133,6 +1133,20 @@ float CoatedRoughness(double base, double coat, double weight) {
 }
 
 int CheckOpenPbrCoat() {
+  // Index match isolates absorption. At normal incidence a round trip
+  // must recover coat_color, including zero and unit transmittance.
+  lotus::Program matched;
+  constexpr Rgb color{0, 0.25f, 1};
+  matched.GlossyDiffuse(kWhite, 1, 0, kWhite, 1, 0.5f, 1,
+      lotus::kShadingNormal, {1, color, 0, 1}, 1);
+  const auto normal = EvaluateCode(matched.Code(), WoOf(1), Vec3{0, 0, 1});
+  for (int k = 0; k < 3; ++k) {
+    if (!(std::abs(normal.value[k] * kPi - color[k]) < 1e-6)) {
+      std::fprintf(stderr, "OpenPBR coat normal incidence channel %d\n", k);
+      return 1;
+    }
+  }
+
   // Compare the compact closure with an explicit mix of bare and coated
   // slabs. Both branches share the effective base IOR and roughness.
   struct Case {
@@ -1154,18 +1168,31 @@ int CheckOpenPbrCoat() {
       bare = LayerOf(Dielectric(c.expected_eta, kWhite, r,
           lotus::kScatterReflect, false, true), bare);
     }
-    Piece coated = bare;
-    coated.program.Scale(kTint);
     Piece top;
     if (c.coat != c.ambient) {
       top = Dielectric(c.coat / c.ambient, kWhite, c.roughness,
           lotus::kScatterReflect, false, true, n);
-      coated = LayerOf(top, coated);
     }
-    const auto ref = Mix(bare, coated, c.weight).program.Code();
     for (float mu : {0.4f, 1.0f}) {
       const auto wo = WoOf(mu);
       const Vec3 wi{-0.8, 0, 0.6};
+      const auto distance = [&](double x, double z) {
+        const double cosine = x * n[0] + z * n[2];
+        const double ratio = double(c.ambient) / c.coat;
+        return 1 / std::sqrt(1 - ratio * ratio * (1 - cosine * cosine));
+      };
+      const double outgoing = distance(wo[0], wo[2]);
+      const double path = outgoing + distance(wi.x, wi.z);
+      Rgb tint{};
+      for (int k = 0; k < 3; ++k) {
+        tint[k] = float(std::pow(kTint[k], path / 2));
+      }
+      Piece coated = bare;
+      coated.program.Scale(tint);
+      if (c.coat != c.ambient) {
+        coated = LayerOf(top, coated);
+      }
+      const auto ref = Mix(bare, coated, c.weight).program.Code();
       const auto f = EvaluateCode(slab.Code(), wo, wi);
       const auto g = EvaluateCode(ref, wo, wi);
       // The selection floor applies per lobe. Combine the two base
@@ -1174,7 +1201,8 @@ int CheckOpenPbrCoat() {
           float(AlbedoOf(top.program.Code(), wo)[0]);
       Rgb scale{};
       for (int k = 0; k < 3; ++k) {
-        scale[k] = 1 - c.weight + c.weight * kTint[k] * (1 - a);
+        scale[k] = 1 - c.weight +
+            c.weight * float(std::pow(kTint[k], outgoing)) * (1 - a);
       }
       Piece compact = bare;
       compact.program.Scale(scale);
@@ -1484,6 +1512,10 @@ std::vector<Composed> ComposedGrid() {
         lotus::kShadingNormal, {0.5f, kWhite, r, 1.5f});
     layered("fuzz-coat-eon", text, Fuzz(kWhite, r), coated,
         Energy::kFurnace, kLayerFurnace);
+    coated.program = lotus::Program{};
+    coated.program.GlossyDiffuse(kWhite, 1, r, kWhite, 1, 0.3f, 1.8f,
+        lotus::kShadingNormal, {0.5f, kTint, r, 1.5f});
+    add("absorbing-coat", text, coated, Energy::kBound, kBoundTolerance, false);
   }
 
   // The sheen alone, and over a white base. Its roughness is the lobe's

@@ -69,8 +69,17 @@ public void OpenPbrAddGlossyDiffuse<T : IAlbedoTables>(
     // Only the covered fraction sees absorption and interface loss.
     const Spectrum through = SpectrumSaturate(SpectrumConstant(1.0) -
         ComposedAlbedo(builder, top, begin, wo));
+#if LOTUS_COMPOSED_FULL
+    // coat_color is the round trip at normal incidence. Attenuation
+    // expects the transmittance for one crossing.
+    ComposedAttenuate(builder, begin, builder.closure.count,
+        SpectrumPow(coat.color, 0.5), coat.normal, coat.ior / ambient_ior,
+        1.0 - coat.weight, coat.weight * through);
+#else
+    // Retain normal-incidence absorption in closures without path lengths.
     ComposedScale(builder, begin, builder.closure.count,
         SpectrumConstant(1.0 - coat.weight) + coat.weight * coat.color * through);
+#endif
     ComposedScale(builder, top, begin, SpectrumConstant(coat.weight));
   }
 }
