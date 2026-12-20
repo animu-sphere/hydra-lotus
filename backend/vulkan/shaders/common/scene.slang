@@ -366,7 +366,16 @@ float4 Lookup(TextureInputRecord input, float2 st) {
   return texel * input.scale + input.bias;
 }
 
+// Only the preview radiance and shade modules can discard the other
+// closures. The host checks the entire material table before binding them.
+#ifdef LOTUS_PREVIEW_ONLY
+static const bool kPreviewOnly = true;
+#else
+static const bool kPreviewOnly = false;
+#endif
+
 uint MaterialModel(MaterialRecord material) {
+  if (kPreviewOnly) return kUsdPreviewSurface;
   return material.model_flags & ((1u << kMaterialFlagShift) - 1u);
 }
 
@@ -1573,6 +1582,7 @@ public OpenPbrSolid SceneSolid(uint id) {
 public OpenPbrMedia SceneMedia(uint4 ids) {
   OpenPbrMedia media;
   media.count = 0;
+  if (kPreviewOnly) return media;
   for (uint i = 0; i < kOpenPbrMaxSolids; ++i) {
     if (ids[i] == 0) break;
     media.solids[i] = SceneSolid(ids[i] - 1);

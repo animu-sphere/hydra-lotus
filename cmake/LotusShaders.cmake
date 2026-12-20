@@ -5,7 +5,7 @@
 include_guard(GLOBAL)
 
 # lotus_add_slang_shader(TARGET <name> SOURCE <file.slang>
-#   ENTRIES <entry>:<stage>... [OPTIONS <slangc argument>...] [INDEX <id>]
+#   ENTRIES <entry>:<stage>... [OPTIONS <slangc argument>...] [INDEX <id>] [VARIANT <name>]
 #   [DEPENDS <imported module>...])
 #
 # Compiles each entry point of SOURCE, relative to the calling directory, to
@@ -15,7 +15,7 @@ include_guard(GLOBAL)
 # below the calling directory. TARGET builds the outputs and lists them in its
 # LOTUS_SHADER_OUTPUTS property.
 function(lotus_add_slang_shader)
-  cmake_parse_arguments(PARSE_ARGV 0 arg "" "TARGET;SOURCE;INDEX"
+  cmake_parse_arguments(PARSE_ARGV 0 arg "" "TARGET;SOURCE;INDEX;VARIANT"
     "ENTRIES;OPTIONS;DEPENDS")
   if(NOT arg_TARGET OR NOT arg_SOURCE OR NOT arg_ENTRIES)
     message(FATAL_ERROR
@@ -25,6 +25,9 @@ function(lotus_add_slang_shader)
   if(DEFINED arg_INDEX)
     string(APPEND stem ".${arg_INDEX}")
     list(APPEND arg_OPTIONS "-DLOTUS_STAGE_ID=${arg_INDEX}")
+  endif()
+  if(DEFINED arg_VARIANT)
+    string(APPEND stem ".${arg_VARIANT}")
   endif()
   set(outputs "")
   foreach(entry IN LISTS arg_ENTRIES)

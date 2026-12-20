@@ -19,6 +19,11 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ### Changed
 
+- Scenes containing only `UsdPreviewSurface` materials use specialized
+  Vulkan pipelines for reference radiance and wavefront shading.
+  Reinstall both preview shader modules with the matching binaries.
+  [Fixed workloads and ReSTIR images](docs/reports/2026-12-20-materialx-regression.md)
+  match the images from before Standard Surface integration.
 - ReSTIR spatial reuse skips redundant material evaluations for parallel
   lights. See the [Open Chess Set measurements](docs/reports/2026-12-19-openpbr-renderer.md#spatial-target-reuse)
   for both Vulkan integrators and a finite-cone comparison.

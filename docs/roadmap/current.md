@@ -75,9 +75,10 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    preserves separate weights and colours. The textured fixture and three
    migrated fixtures have matching USD and C++ materials. The
    [fixture report](../reports/2026-12-20-standard-surface-hydra.md)
-   records the GPU comparisons and asset survey. Compare fixed benchmark
-   timings and ReSTIR campaign images and review the internal reflection change
-   before acceptance.
+   records the GPU comparisons and asset survey. The
+   [regression review](../reports/2026-12-20-materialx-regression.md)
+   accepts the internal reflection change and records the fixed and ReSTIR
+   image comparisons. Preview-only transport now uses specialized pipelines.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base. The CPU
    probe exercises [fuzz over a weighted coat and glossy-diffuse base](../design/OPENPBR.md),
    including EON, partial coverage, coat roughening, angular absorption,
@@ -94,8 +95,16 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    [Open Chess Set measurements](../reports/2026-12-19-openpbr-renderer.md#spatial-target-reuse)
    show lower spatial cost for parallel lights with byte-identical
    images. Finite cones still require direction-dependent evaluation.
-10. **LOTUS-MATERIALX-10.** The release gate and the per-model compatibility
-   table.
+10. **LOTUS-MATERIALX-10.** Compatibility tables cover
+   [glTF PBR](../reference/SCENE.md#materialx-gltf-pbr),
+   [Standard Surface](../reference/SCENE.md#materialx-standard-surface)
+   and [OpenPBR](../reference/SCENE.md#materialx-openpbr). Confirm the
+   [fixed timings](../reports/2026-12-20-materialx-regression.md#fixed-workloads)
+   at locked clocks, profile divergence and register pressure on the
+   [mixed scene](../reports/2026-12-20-materialx-regression.md#mixed-materials)
+   and review
+   the [acceptance evidence](../design/MATERIALX_SHADING_MODELS.md#9-scope-tracking-and-acceptance)
+   before the [release procedure](../guides/RELEASING.md).
 
 The [asset gap survey](../reports/2026-10-29-asset-gap-survey.md#decision) also found that `usdrecord --renderer Storm` creates the Lotus
 renderer when `hdLotus` is on the plugin path. Its cause is unexplained and
