@@ -411,14 +411,21 @@ entering and its inverse on leaving. A solid must be closed and wound
 outwards. `thin_walled` uses `specular_ior` on both sides, the reflection
 `2R / (1 + R)` and the refraction mirrored or straight through.
 
-The integrators are unchanged
+The direct-light and shadow rules are unchanged
 ([transmission §6](TRANSMISSION.md#6-direct-light-and-mis),
 [§7](TRANSMISSION.md#7-shadow-rays-and-the-light-table)): next event
 estimation asks for the reflection side, light a transmitted or delta
 direction finds is added unweighted, and shadow rays treat the surface as
 opaque.
 
-Only `eta` knows the side. The shading frame is turned toward `wo`, and
+Inside a rough transmitting solid, the reflection selection estimate
+uses the peak compensated specular colour to cover microfacets in total
+internal reflection. This affects the sampling density only. Inside a
+transmitting solid of index above 1 the path continues with probability
+`min(max throughput component, 1)` after the third bounce. The normal
+depth limit still applies. See the [path measurements](../reports/2026-12-20-standard-surface-hydra.md#sampling-inside-rough-glass).
+
+The relative index `eta` identifies the side. The shading frame is turned toward `wo`, and
 the whole stack is built about it from inside a solid as from outside, as
 the preview closure's lobes are: a `transmission` below 1 leaves a share
 that scatters on whichever side the path arrives from.

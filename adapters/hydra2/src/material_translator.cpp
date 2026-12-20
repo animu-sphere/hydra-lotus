@@ -286,7 +286,7 @@ protected:
     }
     if (reading.value.normal_map && input != Tokens->normal &&
         input != Tokens->clearcoat_normal && input != Tokens->geometry_normal &&
-        input != Tokens->geometry_coat_normal) {
+        input != Tokens->geometry_coat_normal && input != TfToken("coat_normal")) {
       Diagnose(Kind::UnsupportedGraph, input, reading,
           "a normal map on an input that is no normal");
       reading.value = Default(input);
@@ -527,159 +527,107 @@ private:
   }
 };
 
-// Translates an ND_standard_surface_surfaceshader node
-// (docs/design/MATERIALX_TRANSLATION.md section 6.3). Every input of the
-// definition is translated, reported as unrepresented, or without effect:
-// the inputs of a lobe the material lacks do nothing while the lobe's weight
-// is 0, and the weight's diagnostic stands for them otherwise.
+// Standard Surface keeps each weight independent of its colour (section 5 of
+// docs/design/STANDARD_SURFACE.md), including when both are textured.
 class StandardSurfaceReader : public MaterialXReader {
 public:
   using MaterialXReader::MaterialXReader;
 
   void Translate() {
-    Lotus::Material& material = translation_.material;
-    Lotus::PreviewSurface& preview = Lotus::Preview(material);
-    constexpr double kLargest = 3.4e38;
-    // Standard Surface's defaults where the IR's differ.
-    preview.base_color = {0.8F, 0.8F, 0.8F};
-    preview.roughness = 0.2F;
-
-    Color(Tokens->base, Tokens->base_color, preview.base_color,
-        preview.base_color_texture, 0.0, 1.0);
-    Color(Tokens->emission, Tokens->emission_color, preview.emission,
-        preview.emission_texture, 0.0, kLargest);
-    Scalar(Tokens->metalness, preview.metallic, &preview.metallic_texture,
-        0.0, 1.0);
-    Scalar(Tokens->specular_roughness, preview.roughness,
-        &preview.roughness_texture, 0.0, 1.0);
-    Scalar(Tokens->specular_IOR, preview.ior, nullptr, 1.0, kLargest);
-    Transmission();
-    Specular();
-    Opacity();
-    Normal();
-    for (const TfToken& lobe : {Tokens->coat, Tokens->diffuse_roughness,
-             Tokens->sheen, Tokens->specular_anisotropy, Tokens->subsurface,
-             Tokens->thin_film_thickness}) {
-      const Graph::Reading weight = Get(lobe);
-      if (weight.value.IsLookup() || weight.value.constant[0] != 0.0) {
-        Diagnose(Kind::UnrepresentedInput, lobe, weight, "the material has no such lobe");
-      }
-    }
-    UnknownInputs();
-  }
-
-private:
-  // A colour times its scalar weight, as base and emission are. A product
-  // the IR cannot hold leaves the input that stops it at its default.
-  void Color(const TfToken& weight, const TfToken& color, std::array<float, 3>& value,
-      std::optional<Lotus::TextureInput>& lookup, double low, double high) {
-    const Graph::Reading scale = Get(weight);
-    // A clamp on the colour is the input's own only under a weight of 1.
-    const bool unit = scale.value.IsConstant() && scale.value.constant[0] == 1.0;
-    const Graph::Reading tint = Get(color,
-        unit ? std::optional<Graph::Range>(Graph::Range{low, high}) : std::nullopt);
-    std::string why;
-    Graph::Value product = Graph::Product(tint.value, scale.value, why);
-    if (product.kind == Graph::Value::Kind::Failed) {
-      // Two lookups, or a scalar lookup over a colour: the weight's.
-      Diagnose(Kind::UnsupportedGraph, weight, scale,
-          why + ": " + weight.GetString() + " times " + color.GetString());
-      product = Graph::Product(tint.value, Default(weight), why);
-    }
-    if (product.IsLookup()) {
-      const bool from_color = tint.value.IsLookup();
-      if (const auto placed = Lookup(from_color ? color : weight,
-              from_color ? tint : scale, product, true)) {
-        lookup = placed;
-        return;
-      }
-      product = Graph::Product(Default(color), Default(weight), why);
-    }
-    for (std::size_t c = 0; c < 3; ++c) {
-      value[c] = static_cast<float>(std::clamp(product.constant[c], low, high));
-    }
-  }
-
-  // A constant transmission weight and colour, and whether the surface is
-  // a thin wall (docs/design/TRANSMISSION.md section 9). Under a positive
-  // transmission_depth the colour is absorption at that depth inside the
-  // medium, which is not represented: the transmitted light stays untinted.
-  // The medium's scattering, dispersion and extra roughness are ignored.
-  // Without transmission none of them has an effect.
-  void Transmission() {
-    Lotus::PreviewSurface& preview = Lotus::Preview(translation_.material);
-    if (const auto weight = ConstantOnly(Tokens->transmission)) {
-      preview.transmission =
-          static_cast<float>(std::clamp(weight->constant[0], 0.0, 1.0));
-    }
+    auto& m = translation_.material.surface.emplace<Lotus::StandardSurface>();
+    Weight("base", m.base);
+    Color("base_color", m.base_color);
+    Weight("diffuse_roughness", m.diffuse_roughness);
+    Weight("metalness", m.metalness);
+    Weight("specular", m.specular);
+    Color("specular_color", m.specular_color);
+    Weight("specular_roughness", m.specular_roughness);
+    Fixed("specular_IOR", m.specular_ior, 1, kLargest);
     if (Connection(node_, Tokens->thin_walled) != nullptr) {
       // No node of the table gives a boolean: the read reports why.
       (void)Get(Tokens->thin_walled);
     } else if (const VtValue* thin = Parameter(node_, Tokens->thin_walled)) {
       if (thin->IsHolding<bool>()) {
-        preview.thin_walled = thin->UncheckedGet<bool>();
+        m.thin_walled = thin->UncheckedGet<bool>();
       } else if (const auto flag = ReadScalar(*thin)) {
-        preview.thin_walled = *flag != 0.0;
+        m.thin_walled = *flag != 0.0;
       } else {
         Report(translation_, {Kind::UnsupportedValue, Tokens->thin_walled, path_,
                                  node_.nodeTypeId, "input thin_walled holds no boolean"});
       }
     }
-    if (!(preview.transmission > 0.0F)) {
-      return;
-    }
-    if (const auto color = ConstantOnly(Tokens->transmission_color)) {
-      for (std::size_t c = 0; c < 3; ++c) {
-        preview.transmission_color[c] =
-            static_cast<float>(std::clamp(color->constant[c], 0.0, 1.0));
+    if (Weight("transmission", m.transmission)) {
+      const auto depth = Get(Tokens->transmission_depth);
+      if (depth.value.IsLookup() || depth.value.constant[0] > 0) {
+        Diagnose(Kind::UnrepresentedInput, Tokens->transmission_depth, depth,
+            "absorption at a depth is not represented: the transmitted light is untinted");
+      } else {
+        Color("transmission_color", m.transmission_color);
+      }
+      Fixed("transmission_extra_roughness", m.transmission_extra_roughness, -1, 1);
+      for (const auto& input : {Tokens->transmission_scatter,
+               Tokens->transmission_scatter_anisotropy, Tokens->transmission_dispersion}) {
+        Neutral(input, 0, "the transmitting medium is not represented");
       }
     }
-    const Graph::Reading depth = Get(Tokens->transmission_depth);
-    if (depth.value.IsLookup() || depth.value.constant[0] != 0.0) {
-      Diagnose(Kind::UnrepresentedInput, Tokens->transmission_depth, depth,
-          "absorption at a depth is not represented: the transmitted light is untinted");
-      preview.transmission_color = {1.0F, 1.0F, 1.0F};
+    if (Weight("sheen", m.sheen)) {
+      Color("sheen_color", m.sheen_color);
+      Weight("sheen_roughness", m.sheen_roughness);
     }
-    for (const TfToken& input : {Tokens->transmission_scatter,
-             Tokens->transmission_scatter_anisotropy, Tokens->transmission_dispersion,
-             Tokens->transmission_extra_roughness}) {
-      Neutral(input, 0.0, "the transmitting medium is not represented");
+    if (Weight("coat", m.coat)) {
+      Color("coat_color", m.coat_color);
+      Weight("coat_roughness", m.coat_roughness);
+      Fixed("coat_IOR", m.coat_ior, 1, kLargest);
+      Fixed("coat_affect_color", m.coat_affect_color, 0, 1);
+      Fixed("coat_affect_roughness", m.coat_affect_roughness, 0, 1);
+      NormalInput(TfToken("coat_normal"), m.coat_normal_texture, nullptr);
     }
+    Neutral(TfToken("coat_anisotropy"), 0, "the coat is isotropic");
+    if (Weight("emission", m.emission, kLargest)) {
+      Color("emission_color", m.emission_color, kLargest);
+    }
+    if (const auto opacity = ConstantOnly(Tokens->opacity)) {
+      const auto& c = opacity->constant;
+      translation_.material.geometry.opacity = static_cast<float>(
+          std::clamp(0.2722 * c[0] + 0.6741 * c[1] + 0.0537 * c[2], 0.0, 1.0));
+    }
+    Normal();
+    for (const auto& input : {Tokens->specular_anisotropy, Tokens->subsurface,
+             Tokens->thin_film_thickness}) {
+      Neutral(input, 0, "unsupported Standard Surface feature");
+    }
+    UnknownInputs();
   }
 
-  // specular 0 removes the dielectric interface; specular 1 with a white
-  // specular_color is the IR's. Other weights and tints are not represented.
-  // Transmission refracts with specular_IOR whatever the specular weight,
-  // so the interface's reflection stays too.
-  void Specular() {
-    const Graph::Reading weight = Get(Tokens->specular);
-    const bool constant = weight.value.IsConstant();
-    if (constant && weight.value.constant[0] == 0.0 &&
-        !(Lotus::Preview(translation_.material).transmission > 0.0F)) {
-      Lotus::Preview(translation_.material).ior = 1.0F;
+private:
+  static constexpr double kLargest = 3.4e38;
+
+  void Fixed(const char* name, float& value, double low, double high) {
+    const TfToken input(name);
+    if (Connection(node_, input)) {
+      Diagnose(Kind::UnrepresentedInput, input, graph_.Read(path_, node_, def_, input, std::nullopt),
+          "this input requires a constant");
       return;
     }
-    if (!constant || weight.value.constant[0] != 1.0) {
-      Diagnose(Kind::UnrepresentedInput, Tokens->specular, weight,
-          "a specular weight other than 0 and 1");
-    }
-    Neutral(Tokens->specular_color, 1.0, "a specular tint");
+    Scalar(input, value, nullptr, low, high);
   }
 
-  // A grey constant opacity is coverage; a coloured one is read as its
-  // mean.
-  void Opacity() {
-    const auto opacity = ConstantOnly(Tokens->opacity);
-    if (!opacity) {
-      return;
+  bool Weight(const char* name, Lotus::MaterialInput<float>& slot, double high = 1) {
+    Scalar(TfToken(name), slot.value, &slot.texture, 0, high);
+    return slot.texture || slot.value > 0;
+  }
+
+  void Color(const char* name, Lotus::MaterialInput<std::array<float, 3>>& slot,
+      double high = 1) {
+    const TfToken input(name);
+    const auto reading = Get(input, Graph::Range{0, high});
+    if (reading.value.IsLookup()) {
+      slot.texture = Lookup(input, reading, reading.value, true);
+    } else {
+      for (std::size_t i = 0; i < 3; ++i) {
+        slot.value[i] = static_cast<float>(std::clamp(reading.value.constant[i], 0.0, high));
+      }
     }
-    const auto& [r, g, b, a] = opacity->constant;
-    if (r != g || g != b) {
-      Report(translation_, {Kind::Substituted, Tokens->opacity, path_, node_.nodeTypeId,
-                               "a coloured opacity is read as its mean"});
-    }
-    translation_.material.geometry.opacity =
-        static_cast<float>(std::clamp((r + g + b) / 3.0, 0.0, 1.0));
   }
 };
 

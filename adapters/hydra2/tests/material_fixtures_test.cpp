@@ -317,7 +317,7 @@ void ExpectGraphPairs(const Lotus::LotusScene& scene) {
   };
   for (const auto& [first, second] :
       {std::pair{"SrgbConstant", "LinearConstant"}, std::pair{"Multiply", "Mix"},
-          std::pair{"Multiply", "Weighted"}, std::pair{"Clamp", "SrgbImage"}}) {
+          std::pair{"Clamp", "SrgbImage"}}) {
     Check(look(first) == look(second), std::string("material-graphs-v1: ") + first +
                                            " and " + second + " translate differently");
   }

@@ -192,7 +192,13 @@ public bool ScatterPath(inout PathState path, Hit hit) {
     return false;
   }
   if (path.depth >= kRouletteBounces) {
-    const float survival = min(MaxComponent(path.throughput), kMaxSurvival);
+    // Long runs of internal reflection already pay the selection cost
+    // of every layer. Avoid compounding that with another 1/0.95 per
+    // high-throughput bounce. The same depth limit still applies.
+    const bool inside_glass = surface.bsdf.model == kStandardSurfaceClosure &&
+        surface.standard.eta < 1.0 && surface.standard.transmission > 0.0;
+    const float survival = min(MaxComponent(path.throughput),
+        inside_glass ? 1.0 : kMaxSurvival);
     if (NextRandom(path.rngState) >= survival) {
       return false;
     }

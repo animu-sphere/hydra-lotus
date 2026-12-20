@@ -26,8 +26,11 @@ version will have a record in [docs/releases/](docs/releases/README.md).
   Reinstall the shader directory with the matching binaries. See the
   [creation timings](docs/reports/2026-12-18-renderer-creation.md).
 - LOTUS-MATERIALX-07 adds [Standard Surface](docs/design/STANDARD_SURFACE.md)
-  to the material IR and both Vulkan integrators. Hydra still translates
-  Standard Surface networks to the Preview subset. Rebuild consumers of
+  to the material IR and both Vulkan integrators. Hydra preserves
+  [Standard Surface inputs](docs/reference/SCENE.md#materialx-standard-surface)
+  including independent weight and colour textures, coat and sheen.
+  Sampling inside glass now reduces the contribution of rare paths with
+  repeated internal reflections. Rebuild consumers of
   `Lotus::Material` for the new layout. Texture slots grow from 14 to 20,
   the GPU material record from 144 to 192 bytes and the stored reservoir
   surface from 160 to 208 bytes.

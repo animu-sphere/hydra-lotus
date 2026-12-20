@@ -1138,7 +1138,7 @@ MTLX_LOOKS = [
     ("Opacity", mtlx({"base_color": TEAL, "opacity": (0.5, 0.5, 0.5)})),
     ("Clamped", mtlx({"base": 1.5, "base_color": (1, 0.5, -0.25), "metalness": -1,
                       "specular_roughness": 1.5})),
-    # Lobes the material IR lacks are reported and ignored.
+    # Only subsurface is ignored and reported.
     ("Lobes", mtlx({"base_color": TEAL, "coat": 1, "sheen": 0.5, "subsurface": 1})),
     # Both surfaces: the MaterialX one wins.
     ("Precedence", mtlx({"base_color": (0.1, 0.2, 0.8)},
@@ -1793,7 +1793,7 @@ TRANSMISSION_LOOKS = [
     # The medium's scattering and dispersion are ignored.
     ("Ignored", mtlx({"transmission": 1, "transmission_scatter": (0.5, 0.2, 0.1),
                       "transmission_dispersion": 20, "specular_roughness": 0.1})),
-    # A graph-driven transmission keeps its default, 0.
+    # A graph-driven transmission reads the ramp.
     ("Graph", mtlx({"transmission": output("Ramp", OUT), "base_color": TEAL,
                     "specular_roughness": 0.3},
                    Ramp=image("float", "ramp.png"))),

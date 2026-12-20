@@ -71,9 +71,13 @@ LOTUS-MATERIALX-09 runs from each stage on rather than at the end.
    the material and reservoir records. The IR, device readback, both
    integrators and the headless furnace, transmission and emission checks
    use the new closure. [Renderer creation](../reports/2026-12-18-renderer-creation.md)
-   now uses per-pass modules. The textured fixture has generated USD, a C++ mirror
-   and a colour-swap control. Register it with the Hydra reader, three
-   migrated fixtures and new references. The acceptance report is pending.
+   now uses per-pass modules. The [Hydra reader](../reference/SCENE.md#materialx-standard-surface)
+   preserves separate weights and colours. The textured fixture and three
+   migrated fixtures have matching USD and C++ materials. The
+   [fixture report](../reports/2026-12-20-standard-surface-hydra.md)
+   records the GPU comparisons and asset survey. Compare fixed benchmark
+   timings and ReSTIR campaign images and review the internal reflection change
+   before acceptance.
 9. **LOTUS-MATERIALX-08.** OpenPBR, fuzz over coat over base. The CPU
    probe exercises [fuzz over a weighted coat and glossy-diffuse base](../design/OPENPBR.md),
    including EON, partial coverage, coat roughening, angular absorption,

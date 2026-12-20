@@ -171,6 +171,11 @@ void Check(bool condition, const std::string& message) {
 
 std::string Describe(const Lotus::Material& material) {
   std::ostringstream text;
+  if (const auto* m = std::get_if<Lotus::StandardSurface>(&material.surface)) {
+    text << "Standard Surface base " << m->base.value << " specular " << m->specular.value
+         << " transmission " << m->transmission.value << " coat " << m->coat.value;
+    return text.str();
+  }
   text << "base (" << Lotus::Preview(material).base_color[0] << ", " << Lotus::Preview(material).base_color[1]
        << ", " << Lotus::Preview(material).base_color[2] << ") roughness "
        << Lotus::Preview(material).roughness << " metallic " << Lotus::Preview(material).metallic
@@ -272,13 +277,13 @@ std::vector<TfToken> Diagnosed(const HdLotusMaterialTranslation& translation,
 }
 
 void MaterialXCases() {
-  // Standard Surface's defaults, then constants: base and emission weights
-  // scale their colours, and specular 0 removes the dielectric interface.
   HdLotusMaterialTranslation translation =
       HdLotusTranslateMaterial(StandardSurface({}));
+  const auto model = [](Lotus::Material& material) -> Lotus::StandardSurface& {
+    return std::get<Lotus::StandardSurface>(material.surface);
+  };
   Lotus::Material expected;
-  Lotus::Preview(expected).base_color = {0.8F, 0.8F, 0.8F};
-  Lotus::Preview(expected).roughness = 0.2F;
+  expected.surface.emplace<Lotus::StandardSurface>();
   Check(translation.diagnostics.empty(),
       "an empty standard surface reported a problem");
   Expect("standard surface defaults", translation.material, expected);
@@ -292,7 +297,13 @@ void MaterialXCases() {
           {TfToken("emission"), VtValue(2.0F)},
           {TfToken("emission_color"), VtValue(GfVec3f(1.0F, 0.5F, 0.0F))},
           {TfToken("opacity"), VtValue(GfVec3f(0.25F))}}));
-  expected = MakeMaterial({0.4F, 0.2F, 0.1F}, 1.0F, 0.75F, {2.0F, 1.0F, 0.0F}, 2.0F);
+  model(expected).base.value = 0.5F;
+  model(expected).base_color.value = {0.8F, 0.4F, 0.2F};
+  model(expected).specular_roughness.value = 1.0F;
+  model(expected).metalness.value = 0.75F;
+  model(expected).emission.value = 2.0F;
+  model(expected).emission_color.value = {1.0F, 0.5F, 0.0F};
+  model(expected).specular_ior = 2.0F;
   expected.geometry.opacity = 0.25F;
   Expect("standard surface constants", translation.material, expected);
   Check(translation.diagnostics.empty(), "represented constants were reported");
@@ -301,11 +312,10 @@ void MaterialXCases() {
       {{TfToken("specular"), VtValue(0.0F)},
           {TfToken("specular_color"), VtValue(GfVec3f(0.5F))},
           {TfToken("specular_IOR"), VtValue(2.0F)}}));
-  Check(Lotus::Preview(translation.material).ior == 1.0F && translation.diagnostics.empty(),
-      "specular 0 did not remove the dielectric interface");
+  Check(model(translation.material).specular_ior == 2.0F &&
+            model(translation.material).specular.value == 0 && translation.diagnostics.empty(),
+      "specular 0 changed the index");
 
-  // Inputs the IR cannot represent are named, in a fixed order; a coloured
-  // opacity is substituted by its mean.
   translation = HdLotusTranslateMaterial(StandardSurface(
       {{TfToken("specular"), VtValue(0.5F)},
           {TfToken("specular_color"), VtValue(GfVec3f(1.0F, 0.9F, 0.8F))},
@@ -315,12 +325,10 @@ void MaterialXCases() {
           {TfToken("opacity"), VtValue(GfVec3f(1.0F, 0.5F, 0.0F))},
           {TfToken("normal"), VtValue(GfVec3f(0.0F, 1.0F, 0.0F))}}));
   Check(Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
-                Tokens({"specular", "specular_color", "normal", "coat"}) &&
-            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::Substituted}) == Tokens({"opacity"}) &&
-            translation.diagnostics.size() == 5,
-      "unrepresented inputs were not reported");
-  Check(translation.material.geometry.opacity == 0.5F,
-      "a coloured opacity did not use its mean");
+                Tokens({"normal"}) && translation.diagnostics.size() == 1,
+      "unrepresented normal was not reported");
+  Check(translation.material.geometry.opacity == 0.60925F,
+      "a coloured opacity did not use ACEScg luminance");
 
   // Transmission (docs/design/TRANSMISSION.md section 9): constants are
   // represented, clamped; thin_walled is read as authored.
@@ -329,10 +337,11 @@ void MaterialXCases() {
           {TfToken("transmission_color"), VtValue(GfVec3f(0.9F, 0.5F, -1.0F))},
           {TfToken("thin_walled"), VtValue(true)},
           {TfToken("specular_IOR"), VtValue(1.33F)}}));
-  expected = MakeMaterial({0.8F, 0.8F, 0.8F}, 0.2F, 0.0F, {0, 0, 0}, 1.33F);
-  Lotus::Preview(expected).transmission = 1.0F;
-  Lotus::Preview(expected).transmission_color = {0.9F, 0.5F, 0.0F};
-  Lotus::Preview(expected).thin_walled = true;
+  expected = Lotus::Material{};
+  expected.surface.emplace<Lotus::StandardSurface>().specular_ior = 1.33F;
+  model(expected).transmission.value = 1.0F;
+  model(expected).transmission_color.value = {0.9F, 0.5F, 0.0F};
+  model(expected).thin_walled = true;
   Expect("standard surface transmission", translation.material, expected);
   Check(translation.diagnostics.empty(),
       "represented transmission inputs were reported");
@@ -350,27 +359,24 @@ void MaterialXCases() {
           {TfToken("transmission_extra_roughness"), VtValue(0.0F)},
           {TfToken("specular"), VtValue(0.0F)},
           {TfToken("specular_IOR"), VtValue(1.8F)}}));
-  Check(Lotus::Preview(translation.material).transmission == 0.5F &&
-            Lotus::Preview(translation.material).ior == 1.8F &&
-            Lotus::Preview(translation.material).transmission_color == std::array<float, 3>{1, 1, 1},
+  Check(model(translation.material).transmission.value == 0.5F &&
+            model(translation.material).specular_ior == 1.8F &&
+            model(translation.material).transmission_color.value == std::array<float, 3>{1, 1, 1},
       "transmission with specular 0 and a depth translated as " +
           Describe(translation.material));
   Check(Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
                 Tokens({"transmission_depth", "transmission_scatter",
-                    "transmission_dispersion", "specular"}) &&
-            translation.diagnostics.size() == 4,
+                    "transmission_dispersion"}) &&
+            translation.diagnostics.size() == 3,
       "the medium's unrepresented inputs were not reported");
 
-  // Graphs leave transmission inputs at their defaults.
+  // Transmission weights and tints take independent lookups.
   translation = HdLotusTranslateMaterial(StandardSurface({},
       {{"Weight", "ND_image_float",
           {{TfToken("file"), VtValue(SdfAssetPath("weight.png"))}}}},
       {{"Weight", "out", "Surface", "transmission"}}));
-  Check(Lotus::Preview(translation.material).transmission == 0.0F &&
-            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
-                Tokens({"transmission"}) &&
-            translation.diagnostics.size() == 1 && translation.textures.empty(),
-      "a transmission graph was not left at 0");
+  Check(model(translation.material).transmission.texture && translation.diagnostics.empty() &&
+            translation.textures.size() == 1, "lost transmission lookup");
   translation = HdLotusTranslateMaterial(StandardSurface(
       {{TfToken("transmission"), VtValue(1.0F)}},
       {{"Tint", "ND_image_color3",
@@ -378,14 +384,13 @@ void MaterialXCases() {
           {"Thin", "ND_constant_boolean", {{TfToken("value"), VtValue(true)}}}},
       {{"Tint", "out", "Surface", "transmission_color"},
           {"Thin", "out", "Surface", "thin_walled"}}));
-  Check(Lotus::Preview(translation.material).transmission == 1.0F &&
-            Lotus::Preview(translation.material).transmission_color == std::array<float, 3>{1, 1, 1} &&
-            !Lotus::Preview(translation.material).thin_walled &&
+  Check(model(translation.material).transmission.value == 1.0F &&
+            model(translation.material).transmission_color.value == std::array<float, 3>{1, 1, 1} &&
+            !model(translation.material).thin_walled &&
             Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnsupportedNode}) == Tokens({"thin_walled"}) &&
-            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) ==
-                Tokens({"transmission_color"}) &&
-            translation.diagnostics.size() == 2,
-      "transmission colour and thin-wall graphs were not left at their defaults");
+            model(translation.material).transmission_color.texture &&
+            translation.diagnostics.size() == 1,
+      "transmission tint or thin-wall diagnostic lost");
 
   // Graphs: an sRGB colour image weighted by base, a raw scalar image, an
   // extracted channel, a converted colour and a scaled normal map, all at
@@ -423,7 +428,6 @@ void MaterialXCases() {
           {"Blank", "out", "Surface", "coat"}}));
   Lotus::TextureInput colour{HdLotusTextureKey("colour.png", TfToken("sRGB"))};
   colour.wrap_s = colour.wrap_t = Lotus::TextureWrap::Repeat;
-  colour.scale = {0.5F, 0.5F, 0.5F, 1.0F};
   colour.fallback = {0.0F, 0.0F, 0.0F, 1.0F};
   Lotus::TextureInput rough{HdLotusTextureKey("rough.png", TfToken("raw"))};
   rough.wrap_s = Lotus::TextureWrap::Clamp;
@@ -432,38 +436,37 @@ void MaterialXCases() {
   metal.wrap_s = metal.wrap_t = Lotus::TextureWrap::Repeat;
   Lotus::TextureInput glow = metal;
   glow.channel = 0;
-  glow.scale = {2.0F, 2.0F, 2.0F, 1.0F};
   Lotus::TextureInput normal{HdLotusTextureKey("normal.png", TfToken("raw"))};
   normal.wrap_s = normal.wrap_t = Lotus::TextureWrap::Repeat;
   normal.scale = {1.0F, 0.5F, 2.0F, 1.0F};
   normal.bias = {-0.5F, -0.25F, -1.0F, 0.0F};
   normal.fallback = {-0.5F, -0.25F, -1.0F, 1.0F};
   expected = Lotus::Material{};
-  Lotus::Preview(expected).base_color = {0.8F, 0.8F, 0.8F};
-  Lotus::Preview(expected).roughness = 0.2F;
-  Lotus::Preview(expected).base_color_texture = colour;
-  Lotus::Preview(expected).roughness_texture = rough;
-  Lotus::Preview(expected).metallic_texture = metal;
-  Lotus::Preview(expected).emission_texture = glow;
+  expected.surface.emplace<Lotus::StandardSurface>();
+  model(expected).base.value = 0.5F;
+  model(expected).emission.value = 2.0F;
+  model(expected).coat.value = 0.75F;
+  model(expected).base_color.texture = colour;
+  model(expected).specular_roughness.texture = rough;
+  model(expected).metalness.texture = metal;
+  model(expected).emission_color.texture = glow;
   expected.geometry.normal_texture = normal;
   expected.geometry.texcoords = "st";
   Expect("standard surface graph", translation.material, expected);
-  Check(Lotus::Preview(translation.material).base_color_texture == colour &&
-            Lotus::Preview(translation.material).roughness_texture == rough &&
-            Lotus::Preview(translation.material).metallic_texture == metal &&
-            Lotus::Preview(translation.material).emission_texture == glow &&
+  Check(model(translation.material).base_color.texture == colour &&
+            model(translation.material).specular_roughness.texture == rough &&
+            model(translation.material).metalness.texture == metal &&
+            model(translation.material).emission_color.texture == glow &&
             translation.material.geometry.normal_texture == normal,
       "the graph's lookups differ");
-  Check(Diagnosed(translation) == Tokens({"coat"}) &&
-            translation.diagnostics.front().kind == HdLotusMaterialDiagnosticKind::UnrepresentedInput &&
+  Check(translation.diagnostics.empty() &&
             translation.textures.size() == 4,
       "the graph reported " + std::to_string(translation.diagnostics.size()) +
           " diagnostics and " + std::to_string(translation.textures.size()) +
           " textures");
 
-  // Untranslated graphs keep their defaults: an unknown node, a second
-  // coordinate set, a scalar lookup spread over a colour and a normal that
-  // is no normal map. A tiled image is a lookup under its tiling
+  // A connection on a constant input, a second coordinate set and an
+  // invalid normal keep their defaults. A tiled image keeps its tiling
   // (material_graph_test.cpp checks the node table).
   translation = HdLotusTranslateMaterial(StandardSurface({},
       {{"Colour", "ND_image_color3", srgb},
@@ -487,20 +490,20 @@ void MaterialXCases() {
           {"Weight", "out", "Surface", "emission"},
           {"Bumps", "out", "Surface", "normal"}}));
   Check(Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnsupportedGraph}) ==
-                Tokens({"emission", "metalness", "normal"}) &&
-            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnsupportedNode}) == Tokens({"specular_IOR"}) &&
-            translation.diagnostics.size() == 4 &&
-            translation.diagnostics[2].node == SdfPath("/Material/Multiply") &&
-            translation.diagnostics[2].node_type == TfToken("ND_ifgreater_float"),
+                Tokens({"metalness", "normal"}) &&
+            Diagnosed(translation, {HdLotusMaterialDiagnosticKind::UnrepresentedInput}) == Tokens({"specular_IOR"}) &&
+            translation.diagnostics.size() == 3 &&
+            translation.diagnostics[1].node == SdfPath("/Material/Multiply") &&
+            translation.diagnostics[1].node_type == TfToken("ND_ifgreater_float"),
       "untranslated graphs were not reported");
-  Check(Lotus::Preview(translation.material).metallic == 0 &&
-            Lotus::Preview(translation.material).roughness_texture &&
-            Lotus::Preview(translation.material).roughness_texture->st_transform ==
+  Check(model(translation.material).metalness.value == 0 &&
+            model(translation.material).specular_roughness.texture &&
+            model(translation.material).specular_roughness.texture->st_transform ==
                 std::array<float, 6>{2.0F, 0.0F, 0.0F, 0.0F, 2.0F, 0.0F} &&
-            Lotus::Preview(translation.material).ior == 1.5F &&
-            !Lotus::Preview(translation.material).metallic_texture &&
-            !Lotus::Preview(translation.material).emission_texture &&
-            Lotus::Preview(translation.material).base_color_texture,
+            model(translation.material).specular_ior == 1.5F &&
+            !model(translation.material).metalness.texture &&
+            model(translation.material).emission.texture &&
+            model(translation.material).base_color.texture,
       "untranslated graphs did not keep their defaults");
 
   // The MaterialX UsdPreviewSurface reads as the universal one.

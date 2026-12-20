@@ -55,6 +55,8 @@ set(_reference_files
   "${PROJECT_SOURCE_DIR}/validation/reference/material-gltf-v1-variance.pfm"
   "${PROJECT_SOURCE_DIR}/validation/reference/material-gltf-extensions-v1-mean.pfm"
   "${PROJECT_SOURCE_DIR}/validation/reference/material-gltf-extensions-v1-variance.pfm"
+  "${PROJECT_SOURCE_DIR}/validation/reference/material-standard-surface-v1-mean.pfm"
+  "${PROJECT_SOURCE_DIR}/validation/reference/material-standard-surface-v1-variance.pfm"
   "${PROJECT_SOURCE_DIR}/validation/reference/material-openpbr-v1-mean.pfm"
   "${PROJECT_SOURCE_DIR}/validation/reference/material-openpbr-v1-variance.pfm")
 add_custom_command(TARGET lotus-headless POST_BUILD

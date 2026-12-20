@@ -179,8 +179,8 @@ void Diagnosed(const std::string& what, const HdLotusMaterialTranslation& transl
           " at " + node + ", got " + Describe(translation));
 }
 
-const Lotus::PreviewSurface& Surface(const HdLotusMaterialTranslation& translation) {
-  return Lotus::Preview(translation.material);
+const Lotus::StandardSurface& Surface(const HdLotusMaterialTranslation& translation) {
+  return std::get<Lotus::StandardSurface>(translation.material.surface);
 }
 
 void ExpectLookup(const std::string& what, const std::optional<Lotus::TextureInput>& actual,
@@ -238,30 +238,30 @@ void ValuesAndChannels() {
   HdLotusMaterialTranslation t = Colour(
       {{"Value", "ND_constant_color3", P({{"value", V3(0.1F, 0.2F, 0.3F)}})}}, {}, "Value");
   Clean("ND_constant", t);
-  ExpectValues("ND_constant", Surface(t).base_color, {0.1F, 0.2F, 0.3F});
+  ExpectValues("ND_constant", Surface(t).base_color.value, {0.1F, 0.2F, 0.3F});
   t = Colour({kColour, {"Dot", "ND_dot_color3", P({{"note", S("pass")}})}},
       {{"Image", "out", "Dot", "in"}}, "Dot");
   Clean("ND_dot", t);
-  ExpectLookup("ND_dot", Surface(t).base_color_texture, Lookup("colour.png"));
+  ExpectLookup("ND_dot", Surface(t).base_color.texture, Lookup("colour.png"));
 
   // ND_convert: a scalar spreads, a wider type gains 0 and then 1, a
   // narrower one keeps its first components.
   t = Colour({{"Spread", "ND_convert_float_color3", P({{"in", F(0.25F)}})}}, {}, "Spread");
   Clean("ND_convert of a scalar", t);
-  ExpectValues("ND_convert of a scalar", Surface(t).base_color, {0.25F, 0.25F, 0.25F});
+  ExpectValues("ND_convert of a scalar", Surface(t).base_color.value, {0.25F, 0.25F, 0.25F});
   t = Colour({{"Wider", "ND_convert_vector2_color3", P({{"in", V2(0.5F, 0.75F)}})}}, {},
       "Wider");
   Clean("ND_convert of a vector2", t);
-  ExpectValues("ND_convert of a vector2", Surface(t).base_color, {0.5F, 0.75F, 0.0F});
+  ExpectValues("ND_convert of a vector2", Surface(t).base_color.value, {0.5F, 0.75F, 0.0F});
   t = Scalar({{"Wider", "ND_convert_color3_color4", P({{"in", V3(0.1F, 0.2F, 0.3F)}})},
                  {"Fourth", "ND_extract_color4", P({{"index", I(3)}})}},
       {{"Wider", "out", "Fourth", "in"}}, "Fourth");
   Clean("ND_convert to four components", t);
-  Check(Surface(t).roughness == 1.0F, "a converted colour's fourth component is not 1");
+  Check(Surface(t).specular_roughness.value == 1.0F, "a converted colour's fourth component is not 1");
   t = Colour({{"Narrower", "ND_convert_color4_color3",
                  P({{"in", V4(0.1F, 0.2F, 0.3F, 0.4F)}})}},
       {}, "Narrower");
-  ExpectValues("ND_convert to three components", Surface(t).base_color, {0.1F, 0.2F, 0.3F});
+  ExpectValues("ND_convert to three components", Surface(t).base_color.value, {0.1F, 0.2F, 0.3F});
   // A lookup converts between three and four components; its fourth is then
   // 1 whatever the image holds.
   t = Scalar({kColour, {"Wider", "ND_convert_color3_color4", {}},
@@ -272,24 +272,24 @@ void ValuesAndChannels() {
   expected.channel = 3;
   expected.scale[3] = 0.0F;
   expected.bias[3] = 1.0F;
-  ExpectLookup("ND_convert of a lookup", Surface(t).roughness_texture, expected);
+  ExpectLookup("ND_convert of a lookup", Surface(t).specular_roughness.texture, expected);
   t = Colour({kScalar, {"Spread", "ND_convert_float_color3", {}}},
       {{"Scalar", "out", "Spread", "in"}}, "Spread");
   Diagnosed("ND_convert of a scalar lookup", t, Kind::UnsupportedGraph, "base_color", "Spread");
-  ExpectValues("a diagnosed input's default", Surface(t).base_color, {0.8F, 0.8F, 0.8F});
-  Check(!Surface(t).base_color_texture && t.textures.empty(),
+  ExpectValues("a diagnosed input's default", Surface(t).base_color.value, {0.8F, 0.8F, 0.8F});
+  Check(!Surface(t).base_color.texture && t.textures.empty(),
       "a diagnosed input kept a lookup");
 
   // ND_extract and ND_separate: a constant's component, a lookup's channel.
   t = Scalar({{"Pick", "ND_extract_vector3", P({{"in", V3(0.1F, 0.2F, 0.3F)}, {"index", I(1)}})}},
       {}, "Pick");
   Clean("ND_extract of a constant", t);
-  Check(Surface(t).roughness == 0.2F, "ND_extract did not take the constant's component");
+  Check(Surface(t).specular_roughness.value == 0.2F, "ND_extract did not take the constant's component");
   t = Scalar({kPacked, {"Pick", "ND_extract_vector3", P({{"index", I(2)}})}},
       {{"Packed", "out", "Pick", "in"}}, "Pick");
   expected = Lookup("packed.png");
   expected.channel = 2;
-  ExpectLookup("ND_extract of a lookup", Surface(t).roughness_texture, expected);
+  ExpectLookup("ND_extract of a lookup", Surface(t).specular_roughness.texture, expected);
   t = Scalar({kPacked, {"Pick", "ND_extract_vector3", P({{"index", I(3)}})}},
       {{"Packed", "out", "Pick", "in"}}, "Pick");
   Diagnosed("ND_extract beyond the type", t, Kind::UnsupportedValue, "specular_roughness",
@@ -305,17 +305,17 @@ void ValuesAndChannels() {
     Clean("ND_separate3", t);
     expected = Lookup("packed.png");
     expected.channel = channel;
-    ExpectLookup("ND_separate3", Surface(t).roughness_texture, expected);
+    ExpectLookup("ND_separate3", Surface(t).specular_roughness.texture, expected);
   }
   t = Scalar({kRgba, {"Split", "ND_separate4_color4", {}}}, {{"Rgba", "out", "Split", "in"}},
       "Split", "outa");
   expected = Lookup("rgba.png");
   expected.channel = 3;
   expected.fallback = {0.0F, 0.0F, 0.0F, 0.0F};
-  ExpectLookup("ND_separate4", Surface(t).roughness_texture, expected);
+  ExpectLookup("ND_separate4", Surface(t).specular_roughness.texture, expected);
   t = Scalar({{"Split", "ND_separate2_vector2", P({{"in", V2(0.25F, 0.75F)}})}}, {}, "Split",
       "outy");
-  Check(Surface(t).roughness == 0.75F, "ND_separate2 did not take the constant's component");
+  Check(Surface(t).specular_roughness.value == 0.75F, "ND_separate2 did not take the constant's component");
   t = Scalar({kPacked, {"Split", "ND_separate3_vector3", {}}},
       {{"Packed", "out", "Split", "in"}}, "Split", "outw");
   Diagnosed("ND_separate3's missing output", t, Kind::UnsupportedGraph, "specular_roughness",
@@ -327,11 +327,11 @@ void ValuesAndChannels() {
                  P({{"in1", F(0.1F)}, {"in2", F(0.2F)}, {"in3", F(0.3F)}})}},
       {}, "Join");
   Clean("ND_combine3 of constants", t);
-  ExpectValues("ND_combine3 of constants", Surface(t).base_color, {0.1F, 0.2F, 0.3F});
+  ExpectValues("ND_combine3 of constants", Surface(t).base_color.value, {0.1F, 0.2F, 0.3F});
   t = Scalar({{"Join", "ND_combine2_color4CF", P({{"in1", V3(0.1F, 0.2F, 0.3F)}, {"in2", F(0.4F)}})},
                  {"Fourth", "ND_extract_color4", P({{"index", I(3)}})}},
       {{"Join", "out", "Fourth", "in"}}, "Fourth");
-  Check(Surface(t).roughness == 0.4F, "ND_combine2 did not append its scalar");
+  Check(Surface(t).specular_roughness.value == 0.4F, "ND_combine2 did not append its scalar");
   const std::vector<Node> split{kColour, {"Split", "ND_separate3_color3", {}},
       {"Double", "ND_multiply_float", P({{"in2", F(2.0F)}})},
       {"Lift", "ND_add_float", P({{"in2", F(0.25F)}})},
@@ -346,7 +346,7 @@ void ValuesAndChannels() {
   expected.scale = {1.0F, 2.0F, 1.0F, 1.0F};
   expected.bias = {0.0F, 0.0F, 0.25F, 0.0F};
   expected.fallback = {0.0F, 0.0F, 0.25F, 1.0F};
-  ExpectLookup("ND_combine3 of a lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_combine3 of a lookup", Surface(t).base_color.texture, expected);
   t = Colour(split,
       {{"Image", "out", "Split", "in"}, {"Split", "outg", "Join", "in1"},
           {"Split", "outr", "Join", "in2"}, {"Split", "outb", "Join", "in3"}},
@@ -378,8 +378,8 @@ void Arithmetic() {
     const HdLotusMaterialTranslation t =
         Scalar({{"Fold", fold.id, P({{"in1", F(fold.a)}, {"in2", F(fold.b)}})}}, {}, "Fold");
     Clean(fold.id, t);
-    Check(Surface(t).roughness == Fold(fold.expected),
-        std::string(fold.id) + " folded to " + std::to_string(Surface(t).roughness));
+    Check(Surface(t).specular_roughness.value == Fold(fold.expected),
+        std::string(fold.id) + " folded to " + std::to_string(Surface(t).specular_roughness.value));
   }
   for (const auto& [id, in, expected] :
       {std::tuple{"ND_absval_float", -0.25F, 0.25}, std::tuple{"ND_sqrt_float", 0.25F, 0.5},
@@ -387,16 +387,16 @@ void Arithmetic() {
     const HdLotusMaterialTranslation t =
         Scalar({{"Fold", id, P({{"in", F(in)}})}}, {}, "Fold");
     Clean(id, t);
-    Check(Surface(t).roughness == Fold(expected), std::string(id) + " did not fold");
+    Check(Surface(t).specular_roughness.value == Fold(expected), std::string(id) + " did not fold");
   }
   HdLotusMaterialTranslation t =
       Scalar({{"Fold", "ND_divide_float", P({{"in1", F(0.5F)}, {"in2", F(0.0F)}})}}, {}, "Fold");
   Diagnosed("a constant divided by zero", t, Kind::UnsupportedValue, "specular_roughness",
       "Fold");
-  Check(Surface(t).roughness == 0.2F, "a diagnosed roughness left its default");
+  Check(Surface(t).specular_roughness.value == 0.2F, "a diagnosed roughness left its default");
   t = Colour({{"Scale", "ND_multiply_color3FA", P({{"in1", V3(0.2F, 0.4F, 0.6F)}, {"in2", F(0.5F)}})}},
       {}, "Scale");
-  ExpectValues("a colour times a scalar", Surface(t).base_color,
+  ExpectValues("a colour times a scalar", Surface(t).base_color.value,
       {Fold(double{0.2F} * 0.5), Fold(double{0.4F} * 0.5), Fold(double{0.6F} * 0.5)});
 
   // With one lookup: the other side moves the bias or scales.
@@ -409,33 +409,33 @@ void Arithmetic() {
   expected.fallback = {0.1F, 0.2F, 0.3F, 1.0F};
   t = binary("ND_add_color3", true, V3(0.1F, 0.2F, 0.3F));
   Clean("a lookup plus a constant", t);
-  ExpectLookup("a lookup plus a constant", Surface(t).base_color_texture, expected);
+  ExpectLookup("a lookup plus a constant", Surface(t).base_color.texture, expected);
   t = binary("ND_add_color3", false, V3(0.1F, 0.2F, 0.3F));
-  ExpectLookup("a constant plus a lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("a constant plus a lookup", Surface(t).base_color.texture, expected);
   expected.bias = {-0.1F, -0.2F, -0.3F, 0.0F};
   expected.fallback = {-0.1F, -0.2F, -0.3F, 1.0F};
   t = binary("ND_subtract_color3", true, V3(0.1F, 0.2F, 0.3F));
-  ExpectLookup("a lookup minus a constant", Surface(t).base_color_texture, expected);
+  ExpectLookup("a lookup minus a constant", Surface(t).base_color.texture, expected);
   expected.scale = {-1.0F, -1.0F, -1.0F, 1.0F};
   expected.bias = {0.1F, 0.2F, 0.3F, 0.0F};
   expected.fallback = {0.1F, 0.2F, 0.3F, 1.0F};
   t = binary("ND_subtract_color3", false, V3(0.1F, 0.2F, 0.3F));
   Clean("a constant minus a lookup", t);
-  ExpectLookup("a constant minus a lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("a constant minus a lookup", Surface(t).base_color.texture, expected);
   t = Colour({kColour, {"Op", "ND_invert_color3", P({{"amount", V3(0.1F, 0.2F, 0.3F)}})}},
       {{"Image", "out", "Op", "in"}}, "Op");
   Clean("ND_invert", t);
-  ExpectLookup("ND_invert", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_invert", Surface(t).base_color.texture, expected);
   expected = Lookup("colour.png");
   expected.scale = {0.5F, 0.25F, 2.0F, 1.0F};
   t = binary("ND_multiply_color3", false, V3(0.5F, 0.25F, 2.0F));
-  ExpectLookup("a constant times a lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("a constant times a lookup", Surface(t).base_color.texture, expected);
   t = binary("ND_divide_color3", true, V3(2.0F, 4.0F, 0.5F));
   Clean("a lookup divided by a constant", t);
-  ExpectLookup("a lookup divided by a constant", Surface(t).base_color_texture, expected);
+  ExpectLookup("a lookup divided by a constant", Surface(t).base_color.texture, expected);
   expected.scale = {0.5F, 0.5F, 0.5F, 1.0F};
   t = binary("ND_multiply_color3FA", true, F(0.5F));
-  ExpectLookup("a lookup times a scalar", Surface(t).base_color_texture, expected);
+  ExpectLookup("a lookup times a scalar", Surface(t).base_color.texture, expected);
   // A chain keeps one scale and one bias.
   t = Colour({kColour, {"Half", "ND_multiply_color3FA", P({{"in2", F(0.5F)}})},
                  {"Lift", "ND_add_color3FA", P({{"in2", F(0.25F)}})},
@@ -447,7 +447,7 @@ void Arithmetic() {
   expected.bias = {0.5F, 0.5F, 0.5F, 0.0F};
   expected.fallback = {0.5F, 0.5F, 0.5F, 1.0F};
   Clean("a chain", t);
-  ExpectLookup("a chain", Surface(t).base_color_texture, expected);
+  ExpectLookup("a chain", Surface(t).base_color.texture, expected);
 
   t = binary("ND_divide_color3", true, V3(2.0F, 0.0F, 0.5F));
   Diagnosed("a lookup divided by zero", t, Kind::UnsupportedValue, "base_color", "Op");
@@ -469,7 +469,7 @@ void Arithmetic() {
                      {"mix", F(0.25F)}})}},
       {}, "Mix");
   Clean("ND_mix of constants", t);
-  ExpectValues("ND_mix of constants", Surface(t).base_color, {0.25F, 0.5F, 0.75F});
+  ExpectValues("ND_mix of constants", Surface(t).base_color.value, {0.25F, 0.5F, 0.75F});
   const auto mix = [](const char* lookup, Parameters parameters) {
     return Colour({kColour, {"Mix", "ND_mix_color3", std::move(parameters)}},
         {{"Image", "out", "Mix", lookup}}, "Mix");
@@ -480,19 +480,19 @@ void Arithmetic() {
   expected.bias = {Fold(double{0.4F} * 0.75), Fold(double{0.8F} * 0.75), 0.0F, 0.0F};
   expected.fallback = {expected.bias[0], expected.bias[1], 0.0F, 1.0F};
   Clean("ND_mix of a foreground lookup", t);
-  ExpectLookup("ND_mix of a foreground lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_mix of a foreground lookup", Surface(t).base_color.texture, expected);
   t = mix("bg", P({{"fg", V3(0.4F, 0.8F, 0.0F)}, {"mix", F(0.25F)}}));
   expected.scale = {0.75F, 0.75F, 0.75F, 1.0F};
   expected.bias = {Fold(double{0.4F} * 0.25), Fold(double{0.8F} * 0.25), 0.0F, 0.0F};
   expected.fallback = {expected.bias[0], expected.bias[1], 0.0F, 1.0F};
-  ExpectLookup("ND_mix of a background lookup", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_mix of a background lookup", Surface(t).base_color.texture, expected);
   // An unconnected mix weight is 0: the background.
   t = mix("fg", P({{"bg", V3(0.4F, 0.8F, 0.0F)}}));
   expected.scale = {0.0F, 0.0F, 0.0F, 1.0F};
   expected.bias = {0.4F, 0.8F, 0.0F, 0.0F};
   expected.fallback = {0.4F, 0.8F, 0.0F, 1.0F};
   Clean("ND_mix without a weight", t);
-  ExpectLookup("ND_mix without a weight", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_mix without a weight", Surface(t).base_color.texture, expected);
   t = Colour({kColour, kScalar, {"Mix", "ND_mix_color3", {}}},
       {{"Image", "out", "Mix", "fg"}, {"Scalar", "out", "Mix", "mix"}}, "Mix");
   Diagnosed("a mix weight from a lookup", t, Kind::UnsupportedGraph, "base_color", "Mix");
@@ -507,23 +507,24 @@ void Arithmetic() {
                      {"high", V3(0.75F, 0.75F, 0.75F)}})}},
       {}, "Clamp");
   Clean("ND_clamp of a constant", t);
-  ExpectValues("ND_clamp of a constant", Surface(t).base_color, {0.25F, 0.5F, 0.75F});
+  ExpectValues("ND_clamp of a constant", Surface(t).base_color.value, {0.25F, 0.5F, 0.75F});
   const auto clamp = [](Parameters surface, Parameters parameters) {
     return Translate(std::move(surface), {kColour, {"Clamp", "ND_clamp_color3", std::move(parameters)}},
         {{"Image", "out", "Clamp", "in"}, {"Clamp", "out", "Surface", "base_color"}});
   };
   t = clamp({}, {});
   Clean("a clamp to the input's range", t);
-  ExpectLookup("a clamp to the input's range", Surface(t).base_color_texture,
+  ExpectLookup("a clamp to the input's range", Surface(t).base_color.texture,
       Lookup("colour.png"));
   t = clamp({}, P({{"low", V3(-1.0F, -1.0F, -1.0F)}, {"high", V3(2.0F, 2.0F, 2.0F)}}));
   Clean("a clamp wider than the input's range", t);
   t = clamp({}, P({{"high", V3(1.0F, 0.5F, 1.0F)}}));
   Diagnosed("a clamp narrower than the input's range", t, Kind::UnsupportedGraph, "base_color",
       "Clamp");
-  // Under a base weight the clamp is no longer the input's own.
+  // The base weight is independent of the colour's clamp.
   t = clamp(P({{"base", F(0.5F)}}), {});
-  Diagnosed("a clamp under a weight", t, Kind::UnsupportedGraph, "base_color", "Clamp");
+  Clean("a clamp under a weight", t);
+  Check(Surface(t).base.value == 0.5F && Surface(t).base_color.texture, "lost weighted clamp");
   t = Colour({kColour, {"Clamp", "ND_clamp_color3", {}},
                  {"Half", "ND_multiply_color3FA", P({{"in2", F(0.5F)}})}},
       {{"Image", "out", "Clamp", "in"}, {"Clamp", "out", "Half", "in1"}}, "Half");
@@ -533,9 +534,9 @@ void Arithmetic() {
 
 // The coordinate transform the translation gave base_color's lookup.
 std::array<float, 6> St(const HdLotusMaterialTranslation& translation) {
-  Check(Surface(translation).base_color_texture.has_value(),
+  Check(Surface(translation).base_color.texture.has_value(),
       "no base colour lookup: " + Describe(translation));
-  return Surface(translation).base_color_texture->st_transform;
+  return Surface(translation).base_color.texture->st_transform;
 }
 
 void ImagesAndCoordinates() {
@@ -552,13 +553,13 @@ void ImagesAndCoordinates() {
   expected.wrap_s = Lotus::TextureWrap::Clamp;
   expected.wrap_t = Lotus::TextureWrap::Mirror;
   expected.fallback = {0.1F, 0.2F, 0.3F, 1.0F};
-  ExpectLookup("ND_image", Surface(t).base_color_texture, expected);
+  ExpectLookup("ND_image", Surface(t).base_color.texture, expected);
   Check(t.material.geometry.texcoords == "st" && t.textures.size() == 1 &&
             t.textures.front().file == "colour.png",
       "ND_image did not read at st or request its file");
   t = Colour({{"Image", "ND_image_color3", P({{"default", V3(0.1F, 0.2F, 0.3F)}})}}, {}, "Image");
   Clean("ND_image without a file", t);
-  ExpectValues("ND_image without a file", Surface(t).base_color, {0.1F, 0.2F, 0.3F});
+  ExpectValues("ND_image without a file", Surface(t).base_color.value, {0.1F, 0.2F, 0.3F});
   t = Colour({{"Image", "ND_image_color3",
                  P({{"file", File("colour.png")}, {"texcoord", V2(0.25F, 0.75F)}})}},
       {}, "Image");
@@ -571,7 +572,7 @@ void ImagesAndCoordinates() {
                      {"vaddressmode", S("constant")}})}},
       {}, "Image");
   Clean("constant addressing with a zero default", t);
-  Check(Surface(t).base_color_texture->wrap_s == Lotus::TextureWrap::Black,
+  Check(Surface(t).base_color.texture->wrap_s == Lotus::TextureWrap::Black,
       "constant addressing is not black");
 
   // Substitutions translate, and say so.
@@ -581,11 +582,11 @@ void ImagesAndCoordinates() {
   };
   t = image(P({{"uaddressmode", S("constant")}, {"default", V3(0.5F, 0.0F, 0.0F)}}));
   Diagnosed("constant addressing with a default", t, Kind::Substituted, "base_color", "Image");
-  Check(Surface(t).base_color_texture.has_value(), "a substituted input lost its lookup");
+  Check(Surface(t).base_color.texture.has_value(), "a substituted input lost its lookup");
   for (const char* filter : {"closest", "cubic"}) {
     t = image(P({{"filtertype", S(filter)}}));
     Diagnosed(std::string("filtertype ") + filter, t, Kind::Substituted, "base_color", "Image");
-    Check(Surface(t).base_color_texture.has_value(), "a substituted input lost its lookup");
+    Check(Surface(t).base_color.texture.has_value(), "a substituted input lost its lookup");
   }
   // Values outside a rule leave the default.
   for (const auto& [name, value] :
@@ -594,7 +595,7 @@ void ImagesAndCoordinates() {
           std::pair{"blur", S("1")}, std::pair{"default", S("grey")}}) {
     t = image(P({{name, value}}));
     Diagnosed(std::string("ND_image ") + name, t, Kind::UnsupportedValue, "base_color", "Image");
-    Check(!Surface(t).base_color_texture, "an unsupported value kept its lookup");
+    Check(!Surface(t).base_color.texture, "an unsupported value kept its lookup");
   }
 
   // Colour spaces: linear and raw names are raw, srgb_texture decodes, and
@@ -611,7 +612,7 @@ void ImagesAndCoordinates() {
       Diagnosed(std::string("colour space ") + space, t, Kind::Substituted, "base_color",
           "Image");
     }
-    ExpectLookup(std::string("colour space ") + space, Surface(t).base_color_texture,
+    ExpectLookup(std::string("colour space ") + space, Surface(t).base_color.texture,
         Lookup("colour.png", key));
   }
   t = Scalar({{"Scalar", "ND_image_float",
@@ -619,7 +620,7 @@ void ImagesAndCoordinates() {
                      {"colorSpace:file", VtValue(TfToken("srgb_texture"))}})}},
       {}, "Scalar");
   Clean("a float image's colour space", t);
-  ExpectLookup("a float image's colour space", Surface(t).roughness_texture,
+  ExpectLookup("a float image's colour space", Surface(t).specular_roughness.texture,
       Lookup("scalar.png"));
   // A constant colour: decoded when folded, on the surface or in a node.
   const std::array<float, 3> decoded{
@@ -628,17 +629,17 @@ void ImagesAndCoordinates() {
   t = Translate(P({{"base_color", V3(0.8F, 0.4F, 0.03F)},
       {"colorSpace:base_color", VtValue(TfToken("srgb_texture"))}}));
   Clean("an sRGB constant", t);
-  ExpectValues("an sRGB constant", Surface(t).base_color, decoded);
+  ExpectValues("an sRGB constant", Surface(t).base_color.value, decoded);
   t = Colour({{"Value", "ND_constant_color3",
                  P({{"value", V3(0.8F, 0.4F, 0.03F)},
                      {"colorSpace:value", VtValue(TfToken("srgb_texture"))}})}},
       {}, "Value");
-  ExpectValues("an sRGB constant in a node", Surface(t).base_color, decoded);
+  ExpectValues("an sRGB constant in a node", Surface(t).base_color.value, decoded);
   t = Translate(P({{"base_color", V3(0.8F, 0.4F, 0.03F)},
       {"colorSpace:base_color", VtValue(TfToken("acescg"))}}));
   Diagnosed("a constant in another colour space", t, Kind::Substituted, "base_color",
       "Surface");
-  ExpectValues("a constant in another colour space", Surface(t).base_color,
+  ExpectValues("a constant in another colour space", Surface(t).base_color.value,
       {0.8F, 0.4F, 0.03F});
 
   // ND_tiledimage: periodic at uv x uvtiling - uvoffset.
@@ -648,7 +649,7 @@ void ImagesAndCoordinates() {
       {}, "Image");
   Clean("ND_tiledimage", t);
   ExpectValues("ND_tiledimage", St(t), {2.0F, 0.0F, -0.25F, 0.0F, 3.0F, -0.5F});
-  Check(Surface(t).base_color_texture->wrap_s == Lotus::TextureWrap::Repeat,
+  Check(Surface(t).base_color.texture->wrap_s == Lotus::TextureWrap::Repeat,
       "ND_tiledimage is not periodic");
   t = Colour({{"Image", "ND_tiledimage_color3",
                  P({{"file", File("colour.png")}, {"realworldimagesize", V2(2.0F, 2.0F)}})}},
@@ -714,7 +715,7 @@ void ImagesAndCoordinates() {
       {{"Coords", "out", "Scalar", "texcoord"}, {"Image", "out", "Surface", "base_color"},
           {"Scalar", "out", "Surface", "metalness"}});
   Diagnosed("a second coordinate set", t, Kind::UnsupportedGraph, "metalness", "Scalar");
-  Check(!Surface(t).metallic_texture && t.material.geometry.texcoords == "st",
+  Check(!Surface(t).metalness.texture && t.material.geometry.texcoords == "st",
       "a second coordinate set was taken");
 }
 
@@ -750,7 +751,7 @@ void Normals() {
   t = Translate({}, {bumps, {"Normal", "ND_normalmap_float", {}}},
       {{"Bumps", "out", "Normal", "in"}, {"Normal", "out", "Surface", "base_color"}});
   Diagnosed("a normal map on a colour", t, Kind::UnsupportedGraph, "base_color", "Normal");
-  ExpectValues("a normal map on a colour", Surface(t).base_color, {0.8F, 0.8F, 0.8F});
+  ExpectValues("a normal map on a colour", Surface(t).base_color.value, {0.8F, 0.8F, 0.8F});
   t = Translate({}, {bumps}, {{"Bumps", "out", "Surface", "normal"}});
   Diagnosed("an image on the normal", t, Kind::UnsupportedGraph, "normal", "Bumps");
   t = Translate(P({{"normal", V3(0.0F, 1.0F, 0.0F)}}));
@@ -786,16 +787,33 @@ void Diagnostics() {
   Diagnosed("a colour value on a scalar", t, Kind::UnsupportedValue, "metalness", "Surface");
   t = Translate(P({{"specular_roughness", F(std::numeric_limits<float>::quiet_NaN())}}));
   Diagnosed("a non-finite value", t, Kind::UnsupportedValue, "specular_roughness", "Surface");
-  Check(Surface(t).roughness == 0.2F, "a non-finite roughness left its default");
+  Check(Surface(t).specular_roughness.value == 0.2F, "a non-finite roughness left its default");
 
   // A lookup where the material holds a constant.
   t = Translate({}, {kScalar}, {{"Scalar", "out", "Surface", "specular_IOR"}});
   Diagnosed("a lookup on the index", t, Kind::UnrepresentedInput, "specular_IOR", "Scalar");
-  Check(Surface(t).ior == 1.5F && t.textures.empty(), "a lookup on the index was taken");
-  // A weight's lookup spread over its colour, and two lookups in a product.
+  Check(Surface(t).specular_ior == 1.5F && t.textures.empty(), "a lookup on the index was taken");
+  for (const char* input : {"coat_IOR", "coat_affect_color", "coat_affect_roughness",
+           "transmission_extra_roughness"}) {
+    t = Translate(P({{"coat", F(1)}, {"transmission", F(1)}}),
+        {kScalar}, {{"Scalar", "out", "Surface", input}});
+    Diagnosed(input, t, Kind::UnrepresentedInput, input, "Scalar");
+    Check(t.textures.empty(), std::string(input) + " requested a texture");
+  }
+  t = Translate({}, {kColour}, {{"Image", "out", "Surface", "opacity"}});
+  Diagnosed("an opacity lookup", t, Kind::UnrepresentedInput, "opacity", "Image");
+  Check(t.material.geometry.opacity == 1 && t.textures.empty(), "opacity lookup was taken");
+
+  // Weight and colour each take their own lookup.
   t = Translate({}, {kScalar}, {{"Scalar", "out", "Surface", "base"}});
-  Diagnosed("a weight lookup over a colour", t, Kind::UnsupportedGraph, "base", "Scalar");
-  ExpectValues("a diagnosed weight's default", Surface(t).base_color, {0.8F, 0.8F, 0.8F});
+  Clean("a weight lookup over a colour", t);
+  Check(Surface(t).base.texture.has_value(), "lost base lookup");
+  ExpectValues("a weighted default colour", Surface(t).base_color.value, {0.8F, 0.8F, 0.8F});
+
+  t = Translate({}, {kScalar, kColour}, {{"Scalar", "out", "Surface", "base"},
+      {"Image", "out", "Surface", "base_color"}});
+  Clean("independent base lookups", t);
+  Check(Surface(t).base.texture && Surface(t).base_color.texture, "lost independent lookups");
 
   // The other terminals are reported, and the surface still translates.
   HdMaterialNetworkMap map = Network(P({{"base_color", V3(0.1F, 0.2F, 0.3F)}}),
@@ -809,7 +827,7 @@ void Diagnostics() {
             t.diagnostics.front().node == SdfPath("/Material/Height") &&
             t.diagnostics.front().node_type == TfToken("ND_displacement_float"),
       "a displacement terminal: " + Describe(t));
-  ExpectValues("a surface beside a displacement", Surface(t).base_color, {0.1F, 0.2F, 0.3F});
+  ExpectValues("a surface beside a displacement", Surface(t).base_color.value, {0.1F, 0.2F, 0.3F});
 }
 
 // A hand-built graph.
@@ -1026,9 +1044,8 @@ void Completeness() {
   // What each input does when authored alone.
   const std::set<std::string> translated{"base", "base_color", "metalness",
       "specular_roughness", "specular_IOR", "transmission", "emission", "opacity",
-      "thin_walled"};
-  const std::set<std::string> unrepresented{"diffuse_roughness", "specular",
-      "specular_color", "specular_anisotropy", "subsurface", "sheen", "coat",
+      "thin_walled", "diffuse_roughness", "specular", "specular_color", "sheen", "coat"};
+  const std::set<std::string> unrepresented{"coat_anisotropy", "specular_anisotropy", "subsurface",
       "thin_film_thickness", "normal"};
   // Inputs of a lobe, the medium or a workflow that is off by default.
   const std::map<std::string, std::string> governed{{"specular_rotation", "specular_anisotropy"},
@@ -1040,14 +1057,13 @@ void Completeness() {
       {"subsurface_radius", "subsurface"}, {"subsurface_scale", "subsurface"},
       {"subsurface_anisotropy", "subsurface"}, {"sheen_color", "sheen"},
       {"sheen_roughness", "sheen"}, {"coat_color", "coat"}, {"coat_roughness", "coat"},
-      {"coat_anisotropy", "coat"}, {"coat_rotation", "coat"}, {"coat_IOR", "coat"},
+      {"coat_rotation", "coat_anisotropy"}, {"coat_IOR", "coat"},
       {"coat_normal", "coat"}, {"coat_affect_color", "coat"},
       {"coat_affect_roughness", "coat"}, {"thin_film_IOR", "thin_film_thickness"},
       {"emission_color", "emission"}, {"tangent", "specular_anisotropy"}};
   const auto authored = [](const HdLotusNodeInputDefinition& input) {
     if (input.type == TfToken("boolean")) return VtValue(true);
     if (input.type == TfToken("float")) return F(0.375F);
-    // Grey: a coloured opacity would be substituted by its mean.
     return V3(0.375F, 0.375F, 0.375F);
   };
   const HdLotusMaterialTranslation defaults = Translate({});
@@ -1631,25 +1647,25 @@ void StageRoundTrip() {
 
   // What both say: half of an sRGB image placed by ND_place2d, a roughness
   // channel, and an emission colour authored in sRGB.
-  const Lotus::PreviewSurface& surface = Lotus::Preview(authored->second);
-  Check(surface.base_color_texture && surface.roughness_texture,
+  const auto& surface = std::get<Lotus::StandardSurface>(authored->second.surface);
+  Check(surface.base_color.texture && surface.specular_roughness.texture,
       "the authored material has no lookups");
-  const Lotus::TextureInput& base = *surface.base_color_texture;
+  const Lotus::TextureInput& base = *surface.base_color.texture;
   Check(base.texture.ends_with("palette.png|sRGB") &&
             base.scale == std::array<float, 4>{0.5F, 0.5F, 0.5F, 1.0F} &&
             base.st_transform != Lotus::TextureInput{}.st_transform,
       "the authored base colour is " + Describe(base));
-  Check(surface.roughness_texture->texture.ends_with("rgba.png|raw") &&
-            surface.roughness_texture->channel == 1,
-      "the authored roughness is " + Describe(*surface.roughness_texture));
-  ExpectValues("the authored emission", surface.emission,
+  Check(surface.specular_roughness.texture->texture.ends_with("rgba.png|raw") &&
+            surface.specular_roughness.texture->channel == 1,
+      "the authored roughness is " + Describe(*surface.specular_roughness.texture));
+  ExpectValues("the authored emission", surface.emission_color.value,
       {Fold(std::pow((double{0.8F} + 0.055) / 1.055, 2.4)),
           Fold(std::pow((double{0.4F} + 0.055) / 1.055, 2.4)),
           Fold(std::pow((double{0.2F} + 0.055) / 1.055, 2.4))});
   Check(referenced->second == authored->second,
       "the referenced .mtlx document translates differently: base colour " +
-          (Lotus::Preview(referenced->second).base_color_texture
-                  ? Describe(*Lotus::Preview(referenced->second).base_color_texture)
+          (std::get<Lotus::StandardSurface>(referenced->second.surface).base_color.texture
+                  ? Describe(*std::get<Lotus::StandardSurface>(referenced->second.surface).base_color.texture)
                   : std::string("constant")) +
           " against " + Describe(base));
 }
