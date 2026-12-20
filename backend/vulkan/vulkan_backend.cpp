@@ -745,6 +745,8 @@ public:
       vkDestroyPipeline(device_, depth_pipeline_, nullptr);
       vkDestroyPipeline(device_, surface_pipeline_, nullptr);
       vkDestroyPipeline(device_, radiance_pipeline_, nullptr);
+      vkDestroyPipeline(device_, preview_radiance_, nullptr);
+      vkDestroyPipeline(device_, preview_shade_, nullptr);
       vkDestroyPipeline(device_, resolve_pipeline_, nullptr);
       vkDestroyPipeline(device_, temporal_pipeline_, nullptr);
       vkDestroyPipeline(device_, temporal_validity_pipeline_, nullptr);
@@ -849,10 +851,11 @@ public:
           !CreatePipelineLayout(true, ray_layout_, detail))
         return false;
 
-      const auto scene_pipeline = [&](PipelineOptions options, VkPipeline& pipeline) {
+      const auto scene_pipeline = [&](PipelineOptions options, VkPipeline& pipeline,
+                                      bool preview = false) {
         auto vertex_pass = options.pass;
         if (!LoadStage(ray_shaders.vertex, vertex_pass, vertex_words, detail) ||
-            !LoadStage(ray_shaders.fragment, options.pass, fragment_words, detail))
+            !LoadStage(ray_shaders.fragment, options.pass, fragment_words, detail, preview))
           return false;
         return CreatePipeline(vertex_words, fragment_words, ray_layout_, options, pipeline, detail);
       };
@@ -860,6 +863,8 @@ public:
           !scene_pipeline({scene_render_pass_, kCameraPass, false}, depth_pipeline_) ||
           !scene_pipeline({scene_render_pass_, kSurfacePass}, surface_pipeline_) ||
           !scene_pipeline({scene_render_pass_, kRadiancePass, true, false}, radiance_pipeline_) ||
+          !scene_pipeline({scene_render_pass_, kRadiancePass, true, false},
+              preview_radiance_, true) ||
           !scene_pipeline({scene_render_pass_, kResolvePass, true, false}, resolve_pipeline_) ||
           !scene_pipeline({scene_render_pass_, kTemporalPass, false, false}, temporal_pipeline_) ||
           !scene_pipeline({scene_render_pass_, kTemporalValidityPass, false, false},
@@ -891,6 +896,10 @@ public:
                   wavefront_pipelines_[kernel], detail))
             return false;
         }
+        std::optional<std::uint32_t> shade = kShadeKernel;
+        if (!LoadStage(ray_shaders.wavefront, shade, compute_words, detail, true) ||
+            !CreateComputePipeline(compute_words, shade, preview_shade_, detail))
+          return false;
       }
     }
     status = FrameStatus::Pass;
@@ -2620,6 +2629,12 @@ public:
     } else {
       evidence.status = FrameStatus::Pass;
       uploaded_scene_ = update.source_scene;
+      if (update.materials_changed) {
+        preview_only_ = std::all_of(update.materials.begin(), update.materials.end(),
+            [](const SceneMaterial& entry) {
+              return std::holds_alternative<PreviewSurface>(entry.material.surface);
+            });
+      }
       evidence.timings = scene_.Timings();
     }
     evidence.stats = scene_.Stats();
@@ -3185,11 +3200,12 @@ private:
   // Only substitute the filename. A host directory may contain braces.
   // An indexed module already has its entry point fixed at build time.
   static bool LoadStage(std::string path, std::optional<std::uint32_t>& specialization,
-      std::vector<std::uint32_t>& words, std::string& detail) {
+      std::vector<std::uint32_t>& words, std::string& detail, bool preview = false) {
     constexpr std::string_view marker = "{index}";
     const auto pos = path.rfind(marker);
     if (pos != std::string::npos && path.find_first_of("/\\", pos) == std::string::npos) {
-      path.replace(pos, marker.size(), std::to_string(*specialization));
+      path.replace(pos, marker.size(),
+          std::to_string(*specialization) + (preview ? ".preview" : ""));
       specialization.reset();
     }
     return LoadSpirv(path, words, detail);
@@ -3640,7 +3656,7 @@ private:
         if (pass == FramePass::Radiance) {
           vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_GRAPHICS,
               recorded_wavefront_.bounces != 0 ? resolve_pipeline_
-                                               : radiance_pipeline_);
+              : preview_only_ ? preview_radiance_ : radiance_pipeline_);
           vkCmdDraw(command_, 3U, 1, 0, 0);
         }
       } else {
@@ -3772,7 +3788,7 @@ private:
     const auto dispatch_indirect = [&](WavefrontKernel kernel,
                                        std::uint32_t word) {
       vkCmdBindPipeline(command_, VK_PIPELINE_BIND_POINT_COMPUTE,
-          wavefront_pipelines_[kernel]);
+          kernel == kShadeKernel && preview_only_ ? preview_shade_ : wavefront_pipelines_[kernel]);
       vkCmdDispatchIndirect(command_, targets.queue_state,
           VkDeviceSize{word} * sizeof(std::uint32_t));
     };
@@ -3880,6 +3896,9 @@ private:
   // The GpuScene texture generation the descriptor set holds.
   std::uint64_t texture_generation_ = 0;
   VkPipeline radiance_pipeline_ = VK_NULL_HANDLE;
+  VkPipeline preview_radiance_ = VK_NULL_HANDLE;
+  VkPipeline preview_shade_ = VK_NULL_HANDLE;
+  bool preview_only_ = true;
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_validity_pipeline_ = VK_NULL_HANDLE;

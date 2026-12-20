@@ -6,6 +6,7 @@ to measure.
 
 | Document | Contents |
 | --- | --- |
+| [2026-12-20-materialx-regression.md](2026-12-20-materialx-regression.md) | PreviewSurface transport specialization, fixed timings, ReSTIR image comparison and internal reflection review. |
 | [2026-12-20-standard-surface-hydra.md](2026-12-20-standard-surface-hydra.md) | Standard Surface Hydra translation, fixture migration and per-object reference changes. |
 | [2026-12-19-openpbr-renderer.md](2026-12-19-openpbr-renderer.md) | OpenPBR furnace and nested absorption checks, path storage, shader sizes, ReSTIR cold starts and Open Chess Set viewport measurements. |
 | [2026-12-18-renderer-creation.md](2026-12-18-renderer-creation.md) | Creation time by shader layout, Vulkan validation and image regression. |

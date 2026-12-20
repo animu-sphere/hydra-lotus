@@ -65,6 +65,7 @@ REQUIRED = {
 } | {f"{directory}/{shader}.spv"
      for directory in ("bin/shaders", "lib/usd/hdLotus/shaders")
      for shader in ("triangle.vert", "triangle.frag",
+                    "path_trace.1.preview.frag", "wavefront.2.preview.comp",
                     *(f"path_trace.{i}.vert" for i in range(14)),
                     *(f"path_trace.{i}.frag" for i in range(14)),
                     *(f"wavefront.{i}.comp" for i in range(4)))}

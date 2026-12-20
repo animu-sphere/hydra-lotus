@@ -1744,7 +1744,16 @@ executable.
 original six. `cornell-gltf-v1` is `cornell-v1` with every material
 [glTF PBR](#gltf-pbr) of the same base colour, roughness and emission: what
 the second shading model costs beside the first on one scene. Its image is
-not `cornell-v1`'s, since the closures differ. The additional `many-lights-v1` fixture retains the Cornell
+not `cornell-v1`'s, since the closures differ.
+
+`cornell-materialx-v1` exercises all four shading models in one dispatch.
+The red wall uses glTF PBR with clearcoat, the green wall uses Standard
+Surface with sheen and the tall metal block uses OpenPBR with coat and
+fuzz. The white surfaces and light retain PreviewSurface. The geometry
+and camera match `cornell-v1`. The different closures change secondary
+paths as well as shading cost.
+
+The additional `many-lights-v1` fixture retains the Cornell
 ceiling, removes its emissive panel (34 triangles, 7 placements), and places
 256 sphere lights in a 16×16 grid at y=0.85, radius 0.025, radiance
 (12, 10, 8), under a black environment. Its ID fixes those parameters.
@@ -2450,8 +2459,18 @@ The scene API rejects a transmission colour map with positive depth.
 `geometry_normal` and `geometry_coat_normal` accept independent normal
 maps. Each uses its own transformed texture coordinates and the mesh
 normal. An unmapped coat keeps the mesh normal even on a mapped base.
-Thin walls, anisotropy, scattering, dispersion, subsurface, thin film
-and emission are unsupported.
+
+| Compatibility | Inputs | Interpretation |
+| --- | --- | --- |
+| Supported | `base_weight`, `base_color`, `base_diffuse_roughness`, `base_metalness`, `specular_weight`, `specular_color`, `specular_roughness` | Glossy dielectric and metal mixture. |
+| Supported | `fuzz_weight`, `fuzz_color`, `fuzz_roughness`, `coat_weight`, `coat_color`, `coat_roughness`, `coat_darkening` | Fuzz over coat over base. |
+| Supported | `transmission_weight`, `geometry_opacity` | Use full opacity on solid boundaries. |
+| Partial | `specular_ior`, `coat_ior`, `transmission_depth` | Constants only. |
+| Partial | `transmission_color` | A map requires zero depth. |
+| Partial | `geometry_normal`, `geometry_coat_normal` | Independent tangent-space maps. Only the base accepts a tilted constant map. |
+| Unsupported | `specular_roughness_anisotropy`, `coat_roughness_anisotropy`, `geometry_tangent`, `geometry_coat_tangent` | Isotropic lobes. Hydra diagnoses nonzero anisotropy and authored tangents. |
+| Unsupported | `geometry_thin_walled`, `transmission_scatter`, `transmission_dispersion_scale`, `subsurface_weight`, `thin_film_weight`, `emission_luminance` | Enabling these features raises a diagnostic. |
+| Without effect | `transmission_scatter_anisotropy`, `transmission_dispersion_abbe_number`, `subsurface_color`, `subsurface_radius`, `subsurface_radius_scale`, `subsurface_scatter_anisotropy`, `thin_film_thickness`, `thin_film_ior`, `emission_color` | These inputs belong to unsupported features. They do not independently trigger a diagnostic. |
 
 Start in vacuum and use one instance per closed solid with consistent
 outward winding. Both integrators track up to four strictly nested solids.

@@ -69,6 +69,21 @@ foreach(kernel RANGE 0 3)
   list(APPEND _scene_stages lotus-shader-wavefront-${kernel})
 endforeach()
 
+# Preview-only transport uses the same pass indices and vertex stage.
+lotus_add_slang_shader(
+  TARGET lotus-shader-preview-radiance
+  SOURCE path_trace.slang INDEX 1 VARIANT preview
+  ENTRIES fragment_main:fragment
+  OPTIONS ${_ray_query_options} -DLOTUS_PREVIEW_ONLY=1
+  DEPENDS ${_scene_modules})
+lotus_add_slang_shader(
+  TARGET lotus-shader-preview-shade
+  SOURCE wavefront/wavefront.slang INDEX 2 VARIANT preview
+  ENTRIES wavefront_main:compute
+  OPTIONS ${_ray_query_options} -DLOTUS_PREVIEW_ONLY=1
+  DEPENDS ${_scene_modules})
+list(APPEND _scene_stages lotus-shader-preview-radiance lotus-shader-preview-shade)
+
 # Present's debug views: the latest frame's debug products as display
 # colours.
 lotus_add_slang_shader(

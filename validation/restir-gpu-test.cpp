@@ -1178,27 +1178,15 @@ void BsdfPartition(OffscreenRenderer& renderer, Integrator integrator) {
 // With one delta light every candidate has the same direction. Re-evaluating
 // it on the stored receiver must recover the fresh hit's RGB, even when the
 // coat has its own normal and the layers have different tints.
-void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profile = false) {
+void MaterialReuse(OffscreenRenderer& renderer, Integrator integrator,
+    const char* model, Material material, bool profile = false) {
   Fixture f(renderer, integrator, 64);
   PlaneWorld(f.world);
   auto plane = kPlane;
   plane.texcoords["st"] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
   f.world.SetMesh("/plane", plane, {});
   f.world.SetTexture("/tilt", Texture{1, 1, TextureFormat::Rgba8Unorm, {128, 0, 221, 153}});
-  Material material;
   material.geometry.texcoords = "st";
-  auto& surface = material.surface.emplace<OpenPbr>();
-  surface.base_color = {0.2F, 0.6F, 0.8F};
-  surface.base_diffuse_roughness = 0.8F;
-  surface.base_metalness = 0.4F;
-  surface.specular_roughness = 0.45F;
-  surface.coat_normal_texture = TextureInput{"/tilt", 0, TextureWrap::Clamp, TextureWrap::Clamp};
-  surface.coat_weight_texture = surface.coat_normal_texture;
-  surface.coat_weight_texture->channel = 3;
-  surface.coat_roughness = 0.35F;
-  surface.coat_color = {0.9F, 0.7F, 0.5F};
-  surface.fuzz_weight = 0.7F;
-  surface.fuzz_color = {0.3F, 0.6F, 0.9F};
   f.world.SetMaterial("/diffuse", material);
   Light light;
   light.shape = LightShape::Distant;
@@ -1217,15 +1205,15 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
     const auto& r = frame.restir;
     if (profile) {
       using namespace std::chrono;
-      Check(r.timestamp_available, "OpenPBR profiling requires GPU timestamps");
+      Check(r.timestamp_available, "MaterialX profiling requires GPU timestamps");
       std::cout << "sample," << name << ',' << i << ','
                 << duration_cast<milliseconds>(start.time_since_epoch()).count() << ','
                 << duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count() << ','
                 << r.temporal_gpu_ms << ',' << r.spatial_gpu_ms << '\n';
     }
     Check(r.initial.size() == 4096 && r.temporal.size() == 4096 && r.spatial.size() == 4096 &&
-        r.history_available == (i != 0), "OpenPBR reservoir products");
-    Check(r.reservoir_bytes == 928 * r.initial.size(), "OpenPBR reservoir memory");
+        r.history_available == (i != 0), "MaterialX reservoir products");
+    Check(r.reservoir_bytes == 928 * r.initial.size(), "MaterialX reservoir memory");
     // Keep the cold samples in the trace, out of the timing summary.
     if (profile && i >= frames / 2) {
       temporal_ms.push_back(r.temporal_gpu_ms);
@@ -1235,24 +1223,24 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
       const auto& fresh = r.initial[slot];
       const auto& temporal = r.temporal[slot].reservoir;
       const auto& spatial = r.spatial[slot].reservoir;
-      Check(i == 0 || temporal.candidate_count > fresh.candidate_count, "OpenPBR temporal reuse");
-      Check(spatial.candidate_count > temporal.candidate_count, "OpenPBR spatial reuse");
+      Check(i == 0 || temporal.candidate_count > fresh.candidate_count, "MaterialX temporal reuse");
+      Check(spatial.candidate_count > temporal.candidate_count, "MaterialX spatial reuse");
       changed_uv |= spatial.uv != temporal.uv;
       Check(spatial.selected_target == temporal.selected_target,
-          "parallel light target changed at the same OpenPBR receiver");
+          "parallel light target changed at the same MaterialX receiver");
       for (int c = 0; c < 3; ++c) {
         const float expected = fresh.contribution[c];
-        Check(expected > 0, "OpenPBR fresh contribution");
+        Check(expected > 0, "MaterialX fresh contribution");
         for (const auto* reused : {&temporal, &spatial}) {
           const double value = reused->contribution[c];
-          Near(value, expected, 2e-5, "OpenPBR reused RGB");
+          Near(value, expected, 2e-5, "MaterialX reused RGB");
           max_error = std::max(max_error, std::abs(value - expected));
         }
       }
     }
   }
-  Check(changed_uv, "OpenPBR spatial reuse never changed the parallel light UV");
-  std::cout << "OpenPBR " << name << " max RGB error=" << max_error;
+  Check(changed_uv, "MaterialX spatial reuse never changed the parallel light UV");
+  std::cout << model << " " << name << " max RGB error=" << max_error;
   if (profile) {
     const auto median = [](std::vector<double>& samples) {
       std::sort(samples.begin(), samples.end());
@@ -1284,6 +1272,55 @@ void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profi
         "finite cone spatial target ignored the selected UV");
   }
   Check(changed_uv, "finite cone spatial reuse never changed the UV");
+}
+
+TextureInput TiltedCoat() {
+  return TextureInput{"/tilt", 0, TextureWrap::Clamp, TextureWrap::Clamp};
+}
+
+void OpenPbrReuse(OffscreenRenderer& renderer, Integrator integrator, bool profile = false) {
+  Material material;
+  auto& surface = material.surface.emplace<OpenPbr>();
+  surface.base_color = {0.2F, 0.6F, 0.8F};
+  surface.base_diffuse_roughness = 0.8F;
+  surface.base_metalness = 0.4F;
+  surface.specular_roughness = 0.45F;
+  surface.coat_normal_texture = TiltedCoat();
+  surface.coat_weight_texture = surface.coat_normal_texture;
+  surface.coat_weight_texture->channel = 3;
+  surface.coat_roughness = 0.35F;
+  surface.coat_color = {0.9F, 0.7F, 0.5F};
+  surface.fuzz_weight = 0.7F;
+  surface.fuzz_color = {0.3F, 0.6F, 0.9F};
+  MaterialReuse(renderer, integrator, "OpenPBR", material, profile);
+}
+
+void GltfReuse(OffscreenRenderer& renderer, Integrator integrator) {
+  Material material;
+  auto& surface = material.surface.emplace<GltfPbr>();
+  surface.base_color.value = {0.2F, 0.6F, 0.8F};
+  surface.metallic.value = 0.4F;
+  surface.roughness.value = 0.45F;
+  surface.clearcoat_normal_texture = TiltedCoat();
+  surface.clearcoat.value = 0.6F;
+  surface.clearcoat_roughness.value = 0.35F;
+  surface.sheen_color.value = {0.3F, 0.6F, 0.9F};
+  surface.sheen_roughness.value = 0.5F;
+  MaterialReuse(renderer, integrator, "glTF PBR", material);
+}
+
+void StandardReuse(OffscreenRenderer& renderer, Integrator integrator) {
+  Material material;
+  auto& surface = material.surface.emplace<StandardSurface>();
+  surface.base_color.value = {0.2F, 0.6F, 0.8F};
+  surface.metalness.value = 0.4F;
+  surface.specular_roughness.value = 0.45F;
+  surface.coat_normal_texture = TiltedCoat();
+  surface.coat.value = 0.6F;
+  surface.coat_roughness.value = 0.35F;
+  surface.sheen.value = 0.7F;
+  surface.sheen_color.value = {0.3F, 0.6F, 0.9F};
+  MaterialReuse(renderer, integrator, "Standard Surface", material);
 }
 
 // Reuse must reconstruct the coated dielectric and its underlying sheen
@@ -1637,7 +1674,7 @@ int main(int argc, char** argv) try {
         mode == "--visibility-only" ? 25U :
         mode == "--spatial-only" ? 11U :
         mode == "--mirrors-only" ? 31U : 0U;
-    for (unsigned test = first_test; test < 34; ++test) {
+    for (unsigned test = first_test; test < 36; ++test) {
       renderer = CreateOffscreenRenderer(vertex, fragment, status, detail, shaders);
       Check(renderer != nullptr, detail.c_str());
       if (test == 0) Arithmetic(*renderer, integrator);
@@ -1678,6 +1715,8 @@ int main(int argc, char** argv) try {
       }
       if (test == 32) StandardSurfaceFurnace(*renderer, integrator);
       if (test == 33) OpenPbrReuse(*renderer, integrator);
+      if (test == 34) GltfReuse(*renderer, integrator);
+      if (test == 35) StandardReuse(*renderer, integrator);
     }
   }
   std::cout << "PASS: initial, temporal and spatial reservoirs under both integrators\n";

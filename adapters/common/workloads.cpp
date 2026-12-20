@@ -101,6 +101,33 @@ Workload MakeWorkload(std::string_view id, const std::filesystem::path& assets) 
     work.edit_mesh = "/cornell/back";
     return work;
   }
+  if (id == "cornell-materialx-v1") {
+    // Exercise every closure in one dispatch. Keep the emitter and white
+    // surfaces in Preview so that secondary rays can cross model boundaries.
+    const auto snapshot = work.world.Commit();
+    const auto& materials = snapshot.scene->materials;
+    Lotus::Material left, right, tall;
+    auto& gltf = left.surface.emplace<Lotus::GltfPbr>();
+    gltf.base_color.value = Lotus::Preview(materials.at("/materials/red")).base_color;
+    gltf.metallic.value = 0;
+    gltf.clearcoat.value = 0.5F;
+    gltf.clearcoat_roughness.value = 0.3F;
+    auto& standard = right.surface.emplace<Lotus::StandardSurface>();
+    standard.base_color.value = Lotus::Preview(materials.at("/materials/green")).base_color;
+    standard.sheen.value = 0.5F;
+    const auto& metal = Lotus::Preview(materials.at("/materials/metal"));
+    auto& open = tall.surface.emplace<Lotus::OpenPbr>();
+    open.base_color = metal.base_color;
+    open.base_metalness = 1;
+    open.specular_roughness = metal.roughness;
+    open.coat_weight = 0.5F;
+    open.fuzz_weight = 0.25F;
+    work.world.SetMaterial("/materials/red", left);
+    work.world.SetMaterial("/materials/green", right);
+    work.world.SetMaterial("/materials/metal", tall);
+    work.edit_mesh = "/cornell/back";
+    return work;
+  }
   if (id == "cornell-gltf-v1") {
     // cornell-v1 with every material MaterialX's glTF PBR of the same base
     // colour, roughness and emission: what the second shading model costs

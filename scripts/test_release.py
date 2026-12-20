@@ -117,10 +117,16 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version"):
             self.stage()
         self.manifest["version"] = "0.1.0"
-        self.manifest["files"] = [p for p in self.manifest["files"] if not p["path"].endswith("path_trace.13.frag.spv")]
-        self.write_manifest()
-        with self.assertRaisesRegex(ValueError, "missing required products"):
-            self.stage()
+        files = self.manifest["files"]
+        for shader in ("path_trace.13.frag.spv", "path_trace.1.preview.frag.spv",
+                       "wavefront.2.preview.comp.spv"):
+            for directory in ("bin/shaders", "lib/usd/hdLotus/shaders"):
+                path = f"{directory}/{shader}"
+                with self.subTest(missing=path):
+                    self.manifest["files"] = [p for p in files if p["path"] != path]
+                    self.write_manifest()
+                    with self.assertRaisesRegex(ValueError, "missing required products"):
+                        self.stage()
 
     def test_bundle_checksums_cover_each_asset_and_links_use_tag(self):
         self.stage()
