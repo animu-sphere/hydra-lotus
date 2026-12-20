@@ -944,7 +944,10 @@ of compute kernels. Both call the same transport steps
   disagree), or by Russian
   roulette: before the fourth and every later scattering event, it
   continues with probability `min(max throughput component, 0.95)` and its
-  throughput is divided by that probability.
+  throughput is divided by that probability. Inside a transmitting
+  Standard Surface solid of index above 1 the cap is 1. This avoids
+  multiplying a surviving high-throughput path by 1/0.95 at each
+  [internal reflection](../reports/2026-12-20-standard-surface-hydra.md#sampling-inside-rough-glass).
 - **Ray origins** are offset along the geometric normal, towards the side
   the continuation leaves into (Wächter and Binder, *Ray Tracing Gems*
   chapter 6), and secondary rays are unbounded.
@@ -1201,9 +1204,9 @@ coordinates, `st`, under the default periodic address modes unless stated.
 
 | Row | Objects | Authored inputs and expected translation |
 | --- | --- | --- |
-| Constants | Defaults, Weighted, Metal, Ior, NoSpecular | nothing authored, so base colour 0.8 and roughness 0.2; `base` 0.5 times `base_color` (0.9, 0.3, 0.1); `metalness` 1 over (0.95, 0.64, 0.54) at `specular_roughness` 0.3; `specular_IOR` 2.5 over (0.1, 0.2, 0.6) at 0.1; `specular` 0, which translates to ior 1, over 0.6 grey at 0.1 |
-| Constants on cards | Emissive, Opacity, Clamped, Lobes, Precedence | black with `emission` 2 times `emission_color` (1, 0.6, 0.2); teal with grey `opacity` 0.5, stochastic coverage; `base` 1.5 times (1, 0.5, −0.25), `metalness` −1 and `specular_roughness` 1.5, which translate to (1, 0.75, 0), 0 and 1; teal with `coat` 1, `sheen` 0.5 and `subsurface` 1, which are ignored and warn; blue (0.1, 0.2, 0.8) beside a red universal `UsdPreviewSurface`, which the MaterialX surface overrides |
-| Images | Srgb, Raw, WeightedImage, Channels, EmissionMap | the palette under `srgb_texture`; the palette without a colour space, raw; the sRGB palette under `base` 0.5, a lookup scaled by 0.5; copper with `metalness` from `ND_extract_vector3` index 2 of `rgba.png` and `specular_roughness` from `ramp.png`, both raw; black with `emission` 1 times `ND_convert_vector3_color3` of the raw palette |
+| Constants | Defaults, Weighted, Metal, Ior, NoSpecular | nothing authored, so base colour 0.8 and roughness 0.2; `base` 0.5 times `base_color` (0.9, 0.3, 0.1); `metalness` 1 over (0.95, 0.64, 0.54) at `specular_roughness` 0.3; `specular_IOR` 2.5 over (0.1, 0.2, 0.6) at 0.1; `specular` 0, which suppresses reflection, over 0.6 grey at 0.1 |
+| Constants on cards | Emissive, Opacity, Clamped, Lobes, Precedence | black with `emission` 2 times `emission_color` (1, 0.6, 0.2); teal with grey `opacity` 0.5, stochastic coverage; `base` 1.5 times (1, 0.5, −0.25), `metalness` −1 and `specular_roughness` 1.5, which translate to (1, 0.5, 0), 0 and 1; teal with `coat` 1, `sheen` 0.5 and `subsurface` 1, of which only subsurface is ignored and warns; blue (0.1, 0.2, 0.8) beside a red universal `UsdPreviewSurface`, which the MaterialX surface overrides |
+| Images | Srgb, Raw, WeightedImage, Channels, EmissionMap | the palette under `srgb_texture`; the palette without a colour space, raw; the sRGB palette under `base` 0.5, a separate weight; copper with `metalness` from `ND_extract_vector3` index 2 of `rgba.png` and `specular_roughness` from `ramp.png`, both raw; black with `emission` 1 times `ND_convert_vector3_color3` of the raw palette |
 | Coordinates | Periodic, Clamp, Mirror, Constant, Named | the sRGB palette over `st` from −0.5 to 1.5 under the default periodic, `clamp`, `mirror` and `constant` address modes, the last with a transparent black border; the palette at `ND_geompropvalue_vector2` `uv1`, `st` turned a quarter |
 | Normals and graphs | NormalMap, NormalScale, Tiled, Fileless, Untranslated | `ND_normalmap_vector2` of `tilts.png` on a sphere with `st` longitude by latitude times (4, 2), scale 2 and bias −1; the same map on a card at `scale` (0.5, 0.5), x and y scale 1 and bias −0.5; `ND_tiledimage_color3` with `uvtiling` (1, 1), Srgb's lookup; an `ND_image_color3` without a file whose `default` (0.2, 0.6, 0.9) is a constant; `ND_power_color3FA` of the sRGB palette, a graph that does not fold, which keeps the default and warns |
 
@@ -1225,15 +1228,16 @@ inputs a node graph drives; the palette is `palette.png` under
 | Row | Objects | Authored graph and expected translation |
 | --- | --- | --- |
 | Colour space and channels | SrgbConstant, LinearConstant, SrgbImage, RawImage, Separate | `base_color` (0.8, 0.4, 0.2) authored in `srgb_texture`, decoded when folded; the decoded colour authored linear, the same material; the palette under `srgb_texture`; the palette without a colour space, raw; copper with `specular_roughness` and `metalness` from `ND_separate3_vector3`'s `outy` and `outz` of `rgba.png` |
-| Arithmetic | ColorImage, Multiply, Mix, Weighted, Add | `ND_gltf_colorimage`'s `outcolor` with `color` (1, 0.5, 0.25, 1), a lookup scaled per channel; `ND_multiply_color3FA` by 0.5; `ND_mix_color3` of the palette over black at 0.5; `base` 0.5 times the palette — one material three ways; `ND_add_color3FA` of the halved palette and 0.1, scale 0.5 and bias 0.1 |
+| Arithmetic | ColorImage, Multiply, Mix, Weighted, Add | `ND_gltf_colorimage`'s `outcolor` with `color` (1, 0.5, 0.25, 1), a lookup scaled per channel; `ND_multiply_color3FA` by 0.5; `ND_mix_color3` of the palette over black at 0.5; `base` 0.5 times the palette — three ways to produce the same image; `ND_add_color3FA` of the halved palette and 0.1, scale 0.5 and bias 0.1 |
 | Coordinates | Tiled, PlaceSrt, PlaceTrs, GltfRotated, CoordinateMath | `ND_tiledimage_color3` with `uvtiling` (2, 3) and `uvoffset` (0.25, 0.5); the palette at `ND_place2d_vector2` about (0.5, 0.5) with scale (2, 1), rotation 30 and offset (0.1, 0.2) in operation order 0, then 1; `ND_gltf_image_color3` with the same scale, rotation and offset; the palette at `ND_geompropvalue_vector2` `st` times (2, 2) plus (0.25, 0) |
 | Normals and arithmetic | GltfNormal, NormalMap, Invert, Combine, Clamp | `ND_gltf_normalmap` of `tilts.png`; `ND_normalmap_float` of the same image, the same lookup but for its value without the image; `ND_invert_color3`, scale −1 and bias 1; `ND_combine3_color3` of the palette's separated channels with red halved; `ND_clamp_color3` to [0, 1], which is `base_color`'s own range, so SrgbImage's material |
 | Defaults and diagnostics | MixDefault, Fileless, Folded, Alpha, Diagnosed | `ND_mix_color3` of the palette over (0.2, 0.6, 0.9) with no `mix`, the background; an `ND_gltf_image_color3` without a file, its `default` 0.5 grey times `factor` (0.4, 1, 1.6); `ND_power_color3FA` of a constant sum, folded to a constant; a colour-4 `rgba.png` through `ND_convert_color4_color3` with `specular_roughness` from `ND_extract_color4` index 3; `ND_multiply_color3` of two images, which keeps the default and warns |
 
 The Hydra test also compares the materials that say one thing in two ways
-with each other: SrgbConstant and LinearConstant; Multiply, Mix and
-Weighted; Clamp and SrgbImage; and GltfNormal and NormalMap apart from
-their fallback. Its negative control turns GltfRotated's rotation the other
+with each other: SrgbConstant and LinearConstant; Multiply and Mix;
+Clamp and SrgbImage; and GltfNormal and NormalMap apart from
+their fallback. The headless comparison also substitutes Multiply for
+Weighted and checks the image against the same reference. Its negative control turns GltfRotated's rotation the other
 way, as a translator that did not negate glTF's rotation would; it changes
 one card.
 
@@ -1249,7 +1253,7 @@ unless stated.
 | --- | --- | --- |
 | Solid spheres | Smooth, Rough, Tinted, Matched, Partial | `specular_roughness` 0; 0.35; `transmission_color` (0.9, 0.45, 0.15) at 0; (0.5, 0.8, 0.9) at `specular_IOR` 1 and roughness 0.4, which passes straight through, tinted; `transmission` 0.5 over teal at `metalness` 0.25 and roughness 0.15 |
 | Thin-walled cards | ThinSmooth, ThinRough, ThinTinted, ThinMatched, ThinDense | `thin_walled` true with roughness 0; 0.4; `transmission_color` (0.3, 0.7, 0.9) at 0.1; (0.9, 0.6, 0.3) at `specular_IOR` 1; `specular_IOR` 2.42 at 0 |
-| Spheres | Mirrored, Depth, NoSpecular, Ignored, Graph | Smooth's material under x scale −0.35, which keeps the solid's inside; amber `transmission_color` under `transmission_depth` 0.5, which translates to white and warns; `specular` 0, which keeps `specular_IOR` to refract with and warns; `transmission_scatter` (0.5, 0.2, 0.1) and `transmission_dispersion` 20, ignored with a warning; `transmission` from `ND_image_float` of `ramp.png`, which keeps 0 and warns, over teal at 0.3 |
+| Spheres | Mirrored, Depth, NoSpecular, Ignored, Graph | Smooth's material under x scale −0.35, which keeps the solid's inside; amber `transmission_color` under `transmission_depth` 0.5, which translates to white and warns; `specular` 0, which keeps `specular_IOR` to refract with; `transmission_scatter` (0.5, 0.2, 0.1) and `transmission_dispersion` 20, ignored with a warning; `transmission` from `ND_image_float` of `ramp.png`, over teal at 0.3 |
 
 Its negative control ignores Tinted's transmission colour, as a translator
 that read only the weight would; it changes one sphere.
@@ -1332,6 +1336,12 @@ Its negative control exchanges CoatRough's `clearcoat` and
 `clearcoat_roughness`. The Hydra test also requires Thickness to be
 GlassTinted's material, Diagnosed to be Coat's, and the base's and the
 coat's normal maps to stay apart.
+
+**`material-standard-surface-v1`** covers [six rows of Standard Surface
+materials](../design/STANDARD_SURFACE.md#74-the-fixtures), including two
+independent base lookups, a separate coat normal, emission through coat
+and textured transmission. The negative control exchanges coat and sheen
+colours on CoatedSheen.
 
 **`material-openpbr-v1`** compares [five spheres and five textured
 cards](../design/OPENPBR.md#textured-surfaces). The negative control
@@ -2391,47 +2401,32 @@ read.
 
 #### MaterialX Standard Surface
 
-The renderer accepts the [Standard Surface IR](../design/STANDARD_SURFACE.md#4-ir-parameters)
-directly. The Hydra translator still emits the Preview subset described
-below. The headless furnace, emission and transmission checks exercise
-the new model directly.
+Hydra translates `ND_standard_surface_surfaceshader` 1.0.1 into
+[`Lotus::StandardSurface`](../design/STANDARD_SURFACE.md#4-ir-parameters).
+The default base colour is 0.8 and specular roughness is 0.2. Each
+supported numeric input accepts a constant or one folded lookup.
+Weights and colours can use different images at the same coordinates.
+A constant zero transmission, sheen, coat or emission weight disables
+the corresponding colour and shape inputs.
 
-An `ND_standard_surface_surfaceshader` surface starts from Standard
-Surface's defaults where the IR's differ, base colour 0.8 and roughness 0.2,
-and translates these inputs:
-
-| IR field | Input | Rule |
+| Compatibility | Inputs | Interpretation |
 | --- | --- | --- |
-| `base_color`, `base_color_texture` | `base` × `base_color` | each component clamped to [0, 1] |
-| `emission`, `emission_texture` | `emission` × `emission_color` | each component clamped to be non-negative |
-| `metallic`, `metallic_texture` | `metalness` | clamped to [0, 1] |
-| `roughness`, `roughness_texture` | `specular_roughness` | clamped to [0, 1]; both square it into the microfacet alpha |
-| `ior` | `specular_IOR`, `specular` | constant clamped to [1, largest finite float]; `specular` 0 sets 1, removing the dielectric interface, unless the material transmits, which keeps `specular_IOR` to refract with |
-| `opacity` | `opacity` | the mean of a constant colour, clamped to [0, 1] |
-| `normal`, `normal_texture` | `normal` | an `ND_normalmap` of an image, or of its default |
-| `transmission` | `transmission` | a constant clamped to [0, 1] |
-| `transmission_color` | `transmission_color` | where `transmission` is positive, a constant with each component clamped to [0, 1] |
-| `thin_walled` | `thin_walled` | as authored |
+| Supported | `base`, `base_color`, `diffuse_roughness`, `metalness`, `specular`, `specular_color`, `specular_roughness` | Each component clamps independently to [0, 1]. Zero specular leaves the refraction index intact. |
+| Supported | `transmission`, `transmission_color`, `sheen`, `sheen_color`, `sheen_roughness`, `coat`, `coat_color`, `coat_roughness` | Each component clamps to [0, 1]. Transmission colour tints each crossing at zero depth. |
+| Supported | `emission`, `emission_color` | Non-negative, attenuated by the coat. |
+| Partial | `specular_IOR`, `coat_IOR`, `transmission_extra_roughness`, `coat_affect_color`, `coat_affect_roughness` | Constants only. Indices clamp to at least 1, extra roughness to [−1, 1] and coat effects to [0, 1]. |
+| Partial | `opacity`, `thin_walled` | Constant ACEScg luminance (0.2722, 0.6741, 0.0537) clamped to [0, 1] for opacity. An authored boolean selects thin walls. |
+| Partial | `normal`, `coat_normal` | Tangent-space normal maps. Only the base accepts a tilted constant map. The coat defaults to the geometry normal. |
+| Unsupported | `specular_anisotropy`, `specular_rotation`, `coat_anisotropy`, `coat_rotation`, `tangent` | Isotropic lobes. Nonzero anisotropy is diagnosed. |
+| Unsupported | `transmission_depth`, `transmission_scatter`, `transmission_scatter_anisotropy`, `transmission_dispersion` | No participating medium. Positive depth leaves transmission white and raises a diagnostic. |
+| Unsupported | `subsurface`, `subsurface_color`, `subsurface_radius`, `subsurface_scale`, `subsurface_anisotropy`, `thin_film_thickness`, `thin_film_IOR` | Nonzero subsurface weight or film thickness raises a diagnostic. The base stays diffuse. |
 
-`base` × `base_color` and `emission` × `emission_color` are products like
-any other the [graph reader](#materialx-node-graphs) folds: a lookup on one
-side only, and no scalar lookup over a colour.
-
-The reader names every input of the definition
-([contract §6.3](../design/MATERIALX_TRANSLATION.md#63-authored-inputs-the-table-does-not-name)).
-Beside those above:
-
-| Inputs | Outcome |
-| --- | --- |
-| `coat`, `diffuse_roughness`, `sheen`, `specular_anisotropy`, `subsurface`, `thin_film_thickness` | Not represented when non-zero or a lookup: `UnrepresentedInput` |
-| `specular` other than 0 or 1; `specular_color` other than white where `specular` is not 0 (a metal's edge tint included) | `UnrepresentedInput` |
-| A lookup on `specular_IOR`, `transmission`, `transmission_color` or `opacity` | `UnrepresentedInput`; the input keeps its default |
-| An authored constant `normal`, which is in world space | `UnrepresentedInput` |
-| A coloured constant `opacity` | Read as its mean: `Substituted` |
-| Where the material transmits: `specular` 0, whose reflection remains; a positive `transmission_depth`, under which the colour is absorption at that depth and translates to white; `transmission_scatter`, `transmission_scatter_anisotropy`, `transmission_dispersion`, `transmission_extra_roughness` | `UnrepresentedInput` |
-| `transmission_color` and the medium's inputs without `transmission`; `emission_color` without `emission` | Without effect |
-| `specular_rotation`, `tangent`; `subsurface_*`, `sheen_*`, `coat_*` and `thin_film_IOR` | Without effect while their lobe's weight is 0; that weight's diagnostic stands for them otherwise |
-| A parameter or connection the definition does not name | `UnknownInput` |
+The [closure](../design/STANDARD_SURFACE.md#6-the-closure) floors
+reflecting GGX alpha at 0.001 and sheen roughness at 0.005. The specular
+layer attenuates the diffuse and refracted light below it. Rough refraction
+loses energy without compensation. The dielectric albedo table clamps
+indices to [1.01, 3], with index 1 handled separately. A tilted coat uses
+its own frame over the base.
 
 #### MaterialX OpenPBR
 

@@ -70,7 +70,7 @@ void SetMaterialAlpha(Lotus::RenderWorld& world);
 // coarse spheres and cards under material-basics-v1's camera, lights and
 // backdrop, every material a MaterialX Standard Surface. Rows from the top:
 // constants on spheres (defaults, base weight, metal, ior, specular 0);
-// emission, grey opacity, clamped values, lobes the IR lacks and a material
+// emission, grey opacity, clamped values, coat, sheen, unsupported subsurface and a material
 // whose MaterialX surface wins over its UsdPreviewSurface; sRGB and raw
 // images, a weighted image, extracted channels and a converted emission map;
 // periodic, clamp, mirror and constant address modes and a named coordinate
@@ -86,7 +86,7 @@ void SetMaterialMtlx(Lotus::RenderWorld& world);
 // smooth, rough, tinted, index-matched and of a high index; then a mirrored
 // solid sphere, a transmission depth that leaves the light untinted,
 // specular 0 refracting with its index, ignored scattering and dispersion,
-// and a graph-driven transmission that keeps its default.
+// and a graph-driven transmission that reads a ramp.
 void SetMaterialTransmission(Lotus::RenderWorld& world);
 
 // Replaces the world's camera and scene with material-transforms-v1: three

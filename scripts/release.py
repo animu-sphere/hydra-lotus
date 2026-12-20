@@ -51,6 +51,8 @@ REQUIRED = {
     "bin/reference/material-gltf-v1-variance.pfm",
     "bin/reference/material-gltf-extensions-v1-mean.pfm",
     "bin/reference/material-gltf-extensions-v1-variance.pfm",
+    "bin/reference/material-standard-surface-v1-mean.pfm",
+    "bin/reference/material-standard-surface-v1-variance.pfm",
     "bin/reference/material-openpbr-v1-mean.pfm",
     "bin/reference/material-openpbr-v1-variance.pfm",
     "bin/assets/StinsonBeach.hdr",

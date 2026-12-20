@@ -401,11 +401,18 @@ public ComposedClosure MakeStandardSurfaceClosure(StandardSurfaceTerms terms,
   if (terms.metalness < 1.0) {
     const Spectrum dielectric = under * (1.0 - terms.metalness);
     if (MaxComponent(terms.specular_color) > 0.0) {
+      // From inside rough glass, even a weak mean reflection can reach
+      // one on facets past the critical angle. Select by the peak, as
+      // for refraction, to bound the weight of repeated internal bounces.
+      // Layer attenuation still uses the directional albedo.
+      const float selection = terms.eta < 1.0 && terms.alpha > kMinAlpha &&
+              terms.transmission > 0.0
+          ? MaxComponent(terms.specular_color) : terms.specular_dim;
       StandardAdd(builder, fixed_slots, 2,
           MakeGgxDielectricLobe(terms.eta, white, terms.alpha, kScatterReflect,
               terms.thin_walled, normal, false),
           dielectric * terms.specular_color,
-          EstimateFor(terms.specular_color, terms.specular_dim));
+          EstimateFor(terms.specular_color, selection));
     }
     // What the interface's reflection leaves, by the layer's rule.
     const Spectrum inner = dielectric * (1.0 - terms.specular_dim);

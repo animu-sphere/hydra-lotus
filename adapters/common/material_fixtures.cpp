@@ -1203,11 +1203,17 @@ void SetMaterialAlpha(Lotus::RenderWorld& world) {
 
 namespace {
 
-// A Standard Surface's material: the IR with Standard Surface's base colour
-// and roughness defaults, then `base` and `roughness` where given.
+Lotus::StandardSurface& StandardModel(Lotus::Material& material) {
+  return std::get<Lotus::StandardSurface>(material.surface);
+}
+
 Lotus::Material Standard(const std::array<float, 3>& base = {0.8F, 0.8F, 0.8F},
     float roughness = 0.2F) {
-  return Dielectric(base, roughness);
+  Lotus::Material material;
+  auto& surface = material.surface.emplace<Lotus::StandardSurface>();
+  surface.base_color.value = base;
+  surface.specular_roughness.value = roughness;
+  return material;
 }
 
 // A MaterialX image lookup: its address modes default to periodic.
@@ -1218,7 +1224,7 @@ Lotus::TextureInput Periodic(const std::string& file, const std::string& space) 
 // A Standard Surface whose base_color is `lookup`, at `texcoords`.
 Lotus::Material StandardTextured(Lotus::TextureInput lookup, std::string texcoords = "st") {
   Lotus::Material material = Standard();
-  Lotus::Preview(material).base_color_texture = std::move(lookup);
+  StandardModel(material).base_color.texture = std::move(lookup);
   material.geometry.texcoords = std::move(texcoords);
   return material;
 }
@@ -1239,7 +1245,7 @@ Lotus::Material StandardBumpy(float scale) {
 void UnweightedImage(Lotus::RenderWorld& world) {
   const std::string key = "/MaterialMtlx/Looks/WeightedImage";
   Lotus::Material material = world.Commit().scene->materials.at(key);
-  Lotus::Preview(material).base_color_texture->scale = {1.0F, 1.0F, 1.0F, 1.0F};
+  StandardModel(material).base.value = 1.0F;
   world.SetMaterial(key, material);
 }
 
@@ -1263,44 +1269,51 @@ void SetMaterialMtlx(Lotus::RenderWorld& world) {
   constexpr std::array<float, 3> kCopper{0.95F, 0.64F, 0.54F};
   constexpr std::array<float, 3> kBlack{0.0F, 0.0F, 0.0F};
   Lotus::Material metal = Standard(kCopper, 0.3F);
-  Lotus::Preview(metal).metallic = 1.0F;
+  StandardModel(metal).metalness.value = 1.0F;
   Lotus::Material ior = Standard({0.1F, 0.2F, 0.6F}, 0.1F);
-  Lotus::Preview(ior).ior = 2.5F;
+  StandardModel(ior).specular_ior = 2.5F;
   Lotus::Material no_specular = Standard({0.6F, 0.6F, 0.6F}, 0.1F);
-  Lotus::Preview(no_specular).ior = 1.0F;
+  StandardModel(no_specular).specular.value = 0.0F;
   // emission x emission_color, in float.
   Lotus::Material emissive = Standard(kBlack);
-  Lotus::Preview(emissive).emission = {2.0F * 1.0F, 2.0F * 0.6F, 2.0F * 0.2F};
+  StandardModel(emissive).emission.value = 2.0F;
+  StandardModel(emissive).emission_color.value = {1.0F, 0.6F, 0.2F};
   Lotus::Material opacity = Standard(kTeal);
   opacity.geometry.opacity = 0.5F;
   // base 1.5 x (1, 0.5, -0.25), metalness -1 and roughness 1.5, clamped.
-  Lotus::Material clamped = Standard({1.0F, 1.5F * 0.5F, 0.0F}, 1.0F);
+  Lotus::Material clamped = Standard({1.0F, 0.5F, 0.0F}, 1.0F);
   Lotus::TextureInput weighted = Periodic("palette.png", "sRGB");
-  weighted.scale = {0.5F, 0.5F, 0.5F, 1.0F};
   weighted.fallback = {0.0F, 0.0F, 0.0F, 1.0F};
   Lotus::Material channels = Standard(kCopper);
-  Lotus::Preview(channels).metallic_texture = Channel(Periodic("rgba.png", "raw"), 2);
-  Lotus::Preview(channels).roughness_texture = Periodic("ramp.png", "raw");
+  StandardModel(channels).metalness.texture = Channel(Periodic("rgba.png", "raw"), 2);
+  StandardModel(channels).specular_roughness.texture = Periodic("ramp.png", "raw");
   channels.geometry.texcoords = "st";
   Lotus::Material emission_map = Standard(kBlack);
-  Lotus::Preview(emission_map).emission_texture = Periodic("palette.png", "raw");
+  Lotus::Material weighted_image = StandardTextured(weighted);
+  StandardModel(weighted_image).base.value = 0.5F;
+  Lotus::Material weighted_base = Standard({0.9F, 0.3F, 0.1F});
+  StandardModel(weighted_base).base.value = 0.5F;
+  Lotus::Material lobes = Standard(kTeal);
+  StandardModel(lobes).coat.value = 1.0F;
+  StandardModel(lobes).sheen.value = 0.5F;
+  StandardModel(emission_map).emission.value = 1.0F;
+  StandardModel(emission_map).emission_color.texture = Periodic("palette.png", "raw");
   emission_map.geometry.texcoords = "st";
   const std::map<std::string, Lotus::Material> looks{
       {"Defaults", Standard()},
-      {"Weighted", Standard({0.5F * 0.9F, 0.5F * 0.3F, 0.5F * 0.1F})},
+      {"Weighted", weighted_base},
       {"Metal", metal},
       {"Ior", ior},
       {"NoSpecular", no_specular},
       {"Emissive", emissive},
       {"Opacity", opacity},
       {"Clamped", clamped},
-      // coat, sheen and subsurface are not represented.
-      {"Lobes", Standard(kTeal)},
+      {"Lobes", lobes},
       // The MaterialX surface wins over the red UsdPreviewSurface.
       {"Precedence", Standard({0.1F, 0.2F, 0.8F})},
       {"Srgb", StandardTextured(Periodic("palette.png", "sRGB"))},
       {"Raw", StandardTextured(Periodic("palette.png", "raw"))},
-      {"WeightedImage", StandardTextured(weighted)},
+      {"WeightedImage", weighted_image},
       {"Channels", channels},
       {"EmissionMap", emission_map},
       {"Clamp", StandardTextured(Lookup("palette.png", "sRGB"))},
@@ -1427,11 +1440,17 @@ constexpr std::array<double, 2> kPlacedScale{2.0, 1.0};
 constexpr std::array<double, 2> kPlacedOffset{0.1F, 0.2F};
 constexpr double kPlacedDegrees = 30.0;
 
+void FoldBaseWeight(Lotus::RenderWorld& world) {
+  const auto scene = world.Commit().scene;
+  world.SetMaterial("/MaterialGraphs/Looks/Weighted",
+      scene->materials.at("/MaterialGraphs/Looks/Multiply"));
+}
+
 // As a translator that turned glTF's rotation the other way would place it.
 void ReversedGltfRotation(Lotus::RenderWorld& world) {
   const std::string key = "/MaterialGraphs/Looks/GltfRotated";
   Lotus::Material material = world.Commit().scene->materials.at(key);
-  Lotus::Preview(material).base_color_texture->st_transform =
+  StandardModel(material).base_color.texture->st_transform =
       Float(GltfPlace(kPlacedScale, -kPlacedDegrees, kPlacedOffset));
   world.SetMaterial(key, material);
 }
@@ -1459,8 +1478,8 @@ void SetMaterialGraphs(Lotus::RenderWorld& world) {
   }
   // ND_separate3's second and third outputs.
   Lotus::Material separate = Standard(kCopper);
-  Lotus::Preview(separate).roughness_texture = Channel(Periodic("rgba.png", "raw"), 1);
-  Lotus::Preview(separate).metallic_texture = Channel(Periodic("rgba.png", "raw"), 2);
+  StandardModel(separate).specular_roughness.texture = Channel(Periodic("rgba.png", "raw"), 1);
+  StandardModel(separate).metalness.texture = Channel(Periodic("rgba.png", "raw"), 2);
   separate.geometry.texcoords = "st";
   // ND_gltf_colorimage reads a colour-4 image, whose default is transparent
   // black, times its colour.
@@ -1508,8 +1527,10 @@ void SetMaterialGraphs(Lotus::RenderWorld& world) {
   // roughness.
   Lotus::TextureInput rgba = Periodic("rgba.png", "raw");
   rgba.fallback = {0.0F, 0.0F, 0.0F, 0.0F};
+  Lotus::Material weighted = StandardTextured(palette);
+  StandardModel(weighted).base.value = 0.5F;
   Lotus::Material alpha = StandardTextured(rgba);
-  Lotus::Preview(alpha).roughness_texture = Channel(rgba, 3);
+  StandardModel(alpha).specular_roughness.texture = Channel(rgba, 3);
 
   // ND_gltf_normalmap's default is the flat normal, where ND_image's is
   // black: the two differ only without their image.
@@ -1525,7 +1546,7 @@ void SetMaterialGraphs(Lotus::RenderWorld& world) {
       {"ColorImage", StandardTextured(tinted)},
       {"Multiply", StandardTextured(half)},
       {"Mix", StandardTextured(half)},
-      {"Weighted", StandardTextured(half)},
+      {"Weighted", weighted},
       {"Add", StandardTextured(lifted)},
       {"Tiled", StandardTextured(tiled)},
       {"PlaceSrt", StandardTextured(srt)},
@@ -1570,9 +1591,9 @@ namespace {
 Lotus::Material Glass(float roughness, const std::array<float, 3>& tint = {1.0F, 1.0F, 1.0F},
     bool thin_walled = false) {
   Lotus::Material material = Standard({0.8F, 0.8F, 0.8F}, roughness);
-  Lotus::Preview(material).transmission = 1.0F;
-  Lotus::Preview(material).transmission_color = tint;
-  Lotus::Preview(material).thin_walled = thin_walled;
+  StandardModel(material).transmission.value = 1.0F;
+  StandardModel(material).transmission_color.value = tint;
+  StandardModel(material).thin_walled = thin_walled;
   return material;
 }
 
@@ -1580,7 +1601,7 @@ Lotus::Material Glass(float roughness, const std::array<float, 3>& tint = {1.0F,
 void UntintedGlass(Lotus::RenderWorld& world) {
   const std::string key = "/MaterialTransmission/Looks/Tinted";
   Lotus::Material material = world.Commit().scene->materials.at(key);
-  Lotus::Preview(material).transmission_color = {1.0F, 1.0F, 1.0F};
+  StandardModel(material).transmission_color.value = {1.0F, 1.0F, 1.0F};
   world.SetMaterial(key, material);
 }
 
@@ -1589,18 +1610,24 @@ void UntintedGlass(Lotus::RenderWorld& world) {
 void SetMaterialTransmission(Lotus::RenderWorld& world) {
   const std::string root = "/MaterialTransmission";
   SetStudio(world, root);
+  world.SetTexture("textures/ramp.png|raw", Image(4, Lotus::TextureFormat::Rgba8Unorm, Ramp));
 
   constexpr std::array<float, 3> kTeal{0.2F, 0.6F, 0.7F};
   constexpr std::array<float, 3> kAmber{0.9F, 0.45F, 0.15F};
+  Lotus::Material graph = Standard(kTeal, 0.3F);
+  StandardModel(graph).transmission.texture = Periodic("ramp.png", "raw");
+  graph.geometry.texcoords = "st";
+  Lotus::Material no_specular = Glass(0.2F);
+  StandardModel(no_specular).specular.value = 0.0F;
   Lotus::Material matched = Glass(0.4F, {0.5F, 0.8F, 0.9F});
-  Lotus::Preview(matched).ior = 1.0F;
+  StandardModel(matched).specular_ior = 1.0F;
   Lotus::Material partial = Standard(kTeal, 0.15F);
-  Lotus::Preview(partial).transmission = 0.5F;
-  Lotus::Preview(partial).metallic = 0.25F;
+  StandardModel(partial).transmission.value = 0.5F;
+  StandardModel(partial).metalness.value = 0.25F;
   Lotus::Material thin_matched = Glass(0.2F, {0.9F, 0.6F, 0.3F}, true);
-  Lotus::Preview(thin_matched).ior = 1.0F;
+  StandardModel(thin_matched).specular_ior = 1.0F;
   Lotus::Material thin_dense = Glass(0.0F, {1.0F, 1.0F, 1.0F}, true);
-  Lotus::Preview(thin_dense).ior = 2.42F;
+  StandardModel(thin_dense).specular_ior = 2.42F;
   const std::map<std::string, Lotus::Material> looks{
       {"Smooth", Glass(0.0F)},
       {"Rough", Glass(0.35F)},
@@ -1615,11 +1642,10 @@ void SetMaterialTransmission(Lotus::RenderWorld& world) {
       // A positive depth leaves the transmitted light untinted.
       {"Depth", Glass(0.0F)},
       // specular 0 keeps specular_IOR to refract with.
-      {"NoSpecular", Glass(0.2F)},
+      {"NoSpecular", no_specular},
       // The medium's scattering and dispersion are ignored.
       {"Ignored", Glass(0.1F)},
-      // A graph-driven transmission keeps its default, 0.
-      {"Graph", Standard(kTeal, 0.3F)},
+      {"Graph", graph},
   };
   for (const auto& [name, material] : looks) world.SetMaterial(root + "/Looks/" + name, material);
 
@@ -2626,13 +2652,16 @@ std::span<const MaterialFixture> MaterialFixtures() {
       {"material-primvars-v1", "/MaterialPrimvars", 160, SetMaterialPrimvars,
           "the vertex colours' red and blue swapped", SwappedColors},
       {"material-graphs-v1", "/MaterialGraphs", 160, SetMaterialGraphs,
-          "the glTF image's rotation reversed", ReversedGltfRotation},
+          "the glTF image's rotation reversed", ReversedGltfRotation,
+          "Weighted replaced by Multiply", FoldBaseWeight},
       {"material-gltf-v1", "/MaterialGltf", 160, SetMaterialGltf,
           "the packed image's metallic and roughness channels exchanged",
           ExchangedChannels},
       {"material-gltf-extensions-v1", "/MaterialGltfExtensions", 160,
           SetMaterialGltfExtensions,
           "the rough clearcoat's weight and roughness exchanged", ExchangedCoat},
+      {"material-standard-surface-v1", "/MaterialStandardSurface", 160, SetMaterialStandardSurface,
+          "coat and sheen colours exchanged", ExchangeStandardColors},
       {"material-openpbr-v1", "/MaterialOpenPbr", 160, SetMaterialOpenPbr,
           "the independent coat normal ignored", IgnoreOpenPbrCoatNormal},
   };

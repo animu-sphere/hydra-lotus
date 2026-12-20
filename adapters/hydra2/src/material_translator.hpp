@@ -121,10 +121,9 @@ HdLotusMaterialNodeDefinitions();
 // UsdUVTexture drives the input, its texture coordinates a
 // UsdPrimvarReader_float2 or its own st.
 //
-// A MaterialX ND_standard_surface_surfaceshader supplies base x base_color,
-// metalness, specular_roughness, specular_IOR, emission x emission_color,
-// opacity and a tangent-space normal map; specular 0 removes the dielectric
-// interface (ior 1). Each input reads a constant or a MaterialX graph that
+// ND_standard_surface_surfaceshader produces Lotus::StandardSurface with
+// independent weights and colours, transmission, sheen and coat. Each
+// texture-capable input reads a constant or a MaterialX graph that
 // folds exactly into a constant or one lookup with a per-channel scale and
 // bias (docs/reference/SCENE.md lists the nodes); anything else leaves the
 // input at its definition's default and adds a diagnostic.
