@@ -19,15 +19,8 @@ P0 tasks are required for this proposal. Run P1 experiments only while the
 evidence supports continuing. P2 is optional. A documented negative result
 can close the evaluation.
 
-- [ ] **LOTUS-TRANSPORT-01 — Review the transport contract (P0).**
-  Define eligible paths, measures, PDFs, weights, visibility, expected bias
-  and stop conditions in [design](../design/README.md). Use
-  [Material IR v2](../design/MATERIAL_IR_V2.md) and the shared
-  [BSDF API](../design/BSDF_API.md). Specify eligibility for delta,
-  transmission and layered BSDFs. Route excluded contributions through the
-  existing estimator exactly once. Define GI reservoir ownership, lifetime
-  and invalidation separately from radiance and ReSTIR DI history.
 - [ ] **LOTUS-TRANSPORT-02 — Fix the benchmarks and baseline (P0).**
+  Use the [proposed transport contract](../design/RESTIR_GI.md).
   Write the [experiment brief](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
   in [reports](../reports/README.md). Freeze the hypothesis, fixtures,
   budget and numerical acceptance thresholds before evaluating candidates.
