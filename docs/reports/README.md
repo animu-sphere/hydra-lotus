@@ -6,6 +6,7 @@ to measure.
 
 | Document | Contents |
 | --- | --- |
+| [2026-12-25-transport-baseline.md](2026-12-25-transport-baseline.md) | ReSTIR GI experiment brief, convergence checks and static Reference and Wavefront controls. |
 | [2026-12-25-v0.10.0-release-gate.md](2026-12-25-v0.10.0-release-gate.md) | MaterialX acceptance, subgroup divergence, pipeline statistics and Preview performance. |
 | [2026-12-20-materialx-regression.md](2026-12-20-materialx-regression.md) | PreviewSurface transport specialization, fixed timings, ReSTIR image comparison and internal reflection review. |
 | [2026-12-20-standard-surface-hydra.md](2026-12-20-standard-surface-hydra.md) | Standard Surface Hydra translation, fixture migration and per-object reference changes. |

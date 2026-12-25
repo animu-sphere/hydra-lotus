@@ -19,14 +19,10 @@ P0 tasks are required for this proposal. Run P1 experiments only while the
 evidence supports continuing. P2 is optional. A documented negative result
 can close the evaluation.
 
-- [ ] **LOTUS-TRANSPORT-02 — Fix the benchmarks and baseline (P0).**
-  Use the [proposed transport contract](../design/RESTIR_GI.md).
-  Write the [experiment brief](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
-  in [reports](../reports/README.md). Freeze the hypothesis, fixtures,
-  budget and numerical acceptance thresholds before evaluating candidates.
-  Save reproducible Reference and Wavefront results using the protocol below.
 - [ ] **LOTUS-RESTIR-GI-01 — Validate the minimal estimator (P1).**
-  Start only after contract review and baseline capture. Compare against
+  Review the [proposed transport contract](../design/RESTIR_GI.md) first.
+  Use the [fixed gates and controls](../reports/2026-12-25-transport-baseline.md).
+  Compare against
   Reference with reuse disabled. Verify path contributions before enabling
   reuse. Stop if correctness cannot be established.
 - [ ] **LOTUS-RESTIR-GI-02 — Compare reuse modes (P1).**
