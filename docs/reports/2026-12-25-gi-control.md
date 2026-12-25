@@ -33,6 +33,17 @@ The isolated terms matched exactly and the sum differed by at most
 After setting wall opacity to 0.5 at two bounces, the largest difference
 from the ordinary image was below 1.50e-8.
 
+### GI-02 follow-up
+
+The [GPU reservoir checks](../design/RESTIR_GI.md#gpu-reservoir-checks)
+used the same 64² single-sample settings on Windows x64 Release. The
+maximum scaled error of three times the dark-source result against the
+original term was 1.24e-7 for Cornell, 1.63e-7 for many lights and
+4.48e-8 or less for the mixed boundary probe. The all-zero probe returned
+exact black. Both new modes passed the one-bounce and fractional-coverage
+bypass checks. These synthetic source tests establish no timing benefit
+and do not test history. The archived GI-01 measurements predate them.
+
 ## Static quality
 
 The [fixed campaign](2026-12-25-transport-baseline.md) used the original

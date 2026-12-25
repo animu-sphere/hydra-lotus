@@ -3237,6 +3237,8 @@ private:
       if (std::strcmp(mode, "replay-term") == 0) return 2;
       if (std::strcmp(mode, "residual") == 0) return 3;
       if (std::strcmp(mode, "replay") == 0) return 4;
+      if (std::strcmp(mode, "dark-replay") == 0) return 5;
+      if (std::strcmp(mode, "zero-replay") == 0) return 6;
       return 0;
     }();
     return gi_control;

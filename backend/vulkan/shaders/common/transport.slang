@@ -14,6 +14,7 @@ module transport;
 import bsdf.bsdf;
 #ifdef LOTUS_GI_CONTROL
 import bsdf.lobes;
+import sampling.reservoir;
 #endif
 import sampling.sampling;
 import common.spectrum;
@@ -85,7 +86,11 @@ public bool ReservoirPrimary(uint depth) {
 // against BSDF sampling's density for its direction by the power heuristic
 // unless only next event estimation finds it.
 Spectrum ShadowedLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
+#ifdef LOTUS_GI_CONTROL
+    float3 origin, LightSample sample, OpenPbrMedium medium, bool traceShadow = true) {
+#else
     float3 origin, LightSample sample, OpenPbrMedium medium) {
+#endif
   // As for a sampled direction, light below the geometric surface does not
   // reach it.
   if (!(sample.pdf > 0.0) || MaxComponent(sample.radiance) <= 0.0 ||
@@ -107,7 +112,12 @@ Spectrum ShadowedLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
   shadow.TMin = 0.0;
   shadow.Direction = sample.direction;
   shadow.TMax = sample.distance;
+#ifdef LOTUS_GI_CONTROL
+  float transmittance = 1.0;
+  if (traceShadow) transmittance = ShadowTransmittance(shadow);
+#else
   const float transmittance = ShadowTransmittance(shadow);
+#endif
   if (transmittance <= 0.0) {
     return SpectrumConstant(0.0);
   }
@@ -146,9 +156,39 @@ static const uint kOriginalTerm = 1;
 static const uint kReplayTerm = 2;
 // Mode 3 keeps only the ordinary residual.
 static const uint kReplay = 4;
+static const uint kDarkReplay = 5;
+static const uint kZeroReplay = 6;
+
+bool ProbeReuse() {
+  return path_constants.gi_control == kDarkReplay || path_constants.gi_control == kZeroReplay;
+}
 
 bool TermOnly() {
-  return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm;
+  return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm ||
+      ProbeReuse();
+}
+
+// Match the CPU oracle's three-source case. Only slot 1 carries the
+// original coordinates. The other two replay to null at this receiver.
+bool ProbeNormalization(Spectrum unshadowed, out float scale) {
+  scale = 0.0;
+  if (!IsFinite(unshadowed)) return false;
+  const float3 rgb = abs(SpectrumToRgb(unshadowed));
+  const float target = path_constants.gi_control == kZeroReplay ? 0.0 :
+      max(rgb.x, max(rgb.y, rgb.z));
+  Reservoir result = EmptyReservoir();
+  for (uint slot = 0; slot < 3; ++slot) {
+    Reservoir source = EmptyReservoir();
+    bool selected;
+    const float h = (slot == 1 ? 0.0 : 7.0) + 0.0001;
+    if (!StreamReservoirCandidate(source, slot, h, 1.0, 0.0, selected)) return false;
+    if (!MergeReevaluatedReservoir(result, source, ReservoirNormalization(source),
+        slot == 1 ? target : 0.0, 1, 0.99, selected)) return false;
+  }
+  scale = ReservoirNormalization(result);
+  return result.candidate_count == 3 && isfinite(scale) &&
+      (target > 0.0 ? result.sample == 1 && scale > 0.0 :
+          result.sample == kNoReservoirSample && scale == 0.0);
 }
 
 bool ContinuousReflection(BsdfClosure closure) {
@@ -184,8 +224,18 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
   if (!y.valid_boundary || !ContinuousReflection(y.bsdf)) return SpectrumConstant(0.0);
   const ShadingFrame frame = MakeShadingFrame(y.shading_normal);
   const float3 origin = OffsetRayOrigin(y.position, y.normal);
-  return throughput * sample.weight * ShadowedLight(y, frame, frame.ToLocal(-ray.Direction),
-      origin, SampleLight(light, origin), OpenPbrVacuum());
+  const LightSample candidate = SampleLight(light, origin);
+  const float3 outgoing = frame.ToLocal(-ray.Direction);
+  float scale = 1.0;
+  if (ProbeReuse()) {
+    const Spectrum b = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+        origin, candidate, OpenPbrVacuum(), false);
+    // Surface invalid updates in the diagnostic image, including on zero runs.
+    if (!ProbeNormalization(b, scale)) return SpectrumConstant(65536.0);
+    if (scale == 0.0) return SpectrumConstant(0.0);
+  }
+  return throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+      origin, candidate, OpenPbrVacuum()) * scale;
 }
 #endif
 
@@ -292,10 +342,10 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   if (path.depth == 0 && path_constants.gi_control != 0) {
     if (path_constants.light_count != 0 && media.count == 0 && ContinuousReflection(surface.bsdf)) {
       path.flags |= kGiReceiver;
-      if (path_constants.gi_control == kReplay || path_constants.gi_control == kReplayTerm)
+      if (path_constants.gi_control == kReplay || path_constants.gi_control == kReplayTerm || ProbeReuse())
         path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u, path.rngState, path.throughput);
     }
-    if (path_constants.gi_control == kReplayTerm) return false;
+    if (path_constants.gi_control == kReplayTerm || ProbeReuse()) return false;
   }
 #endif
   BsdfSampleResult sample;
