@@ -31,9 +31,9 @@ def directory(root, scene, mode, start, spp):
     return root / scene / f"{mode}-{start}-{spp}"
 
 
-def capture(root, executable, label):
+def capture(root, executable, label, *, campaign=None):
     root.mkdir(parents=True)
-    for scene, mode, start, spp, runs in cells():
+    for scene, mode, start, spp, runs in (cells() if campaign is None else campaign):
         path = directory(root, scene, mode, start, spp)
         path.parent.mkdir(exist_ok=True)
         manifest = baseline.load_manifest(Path("validation/performance-workloads.json"))

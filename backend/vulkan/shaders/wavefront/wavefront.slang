@@ -75,7 +75,11 @@ void LoadRay(uint slot, inout PathState path) {
   const float4 origin = asfloat(LoadSection(kOriginSection, slot));
   const float4 direction = asfloat(LoadSection(kDirectionSection, slot));
   path.ray.Origin = origin.xyz;
+#ifdef LOTUS_GI_CONTROL
+  path.ray.TMin = 0.0;
+#else
   path.ray.TMin = origin.w;
+#endif
   path.ray.Direction = direction.xyz;
   path.ray.TMax = direction.w;
 }
@@ -104,6 +108,9 @@ PathState LoadPath(uint slot, uint depth) {
   path.rngState = radiance.w;
   path.pixelIndex = slot;
   path.depth = depth;
+#ifdef LOTUS_GI_CONTROL
+  if (depth == 1) path.flags |= LoadSection(kOriginSection, slot).w;
+#endif
   return path;
 }
 
@@ -136,6 +143,9 @@ PathState LoadShadedPath(uint slot, uint depth) {
   path.rngState = radiance.w;
   path.pixelIndex = slot;
   path.depth = depth;
+#ifdef LOTUS_GI_CONTROL
+  if (depth == 1) path.flags |= LoadSection(kOriginSection, slot).w;
+#endif
   return path;
 }
 
@@ -143,7 +153,12 @@ PathState LoadShadedPath(uint slot, uint depth) {
 // radiance and random-number state.
 void StorePath(uint slot, PathState path) {
   StoreSection(kSolidSection, slot, path.solids);
+#ifdef LOTUS_GI_CONTROL
+  // Continuations always start at zero. Carry the receiver bit in TMin's slot.
+  StoreSection(kOriginSection, slot, uint4(asuint(path.ray.Origin), path.flags & kGiReceiver));
+#else
   StoreSection(kOriginSection, slot, Pack(path.ray.Origin, path.ray.TMin));
+#endif
   StoreSection(kDirectionSection, slot,
       Pack(path.ray.Direction, path.ray.TMax));
   StoreSection(kThroughputSection, slot,

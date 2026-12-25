@@ -267,6 +267,9 @@ public struct PathConstants {
   // Whether a camera sample that misses shows the environment image instead
   // of `background`.
   public uint environment_background;
+#ifdef LOTUS_GI_CONTROL
+  public uint gi_control;
+#endif
   // The material binding table: the lookups that MaterialInput finds.
   public TextureInputRecord* material_bindings;
   // The composed closures' directional albedo tables (albedo.slang).
