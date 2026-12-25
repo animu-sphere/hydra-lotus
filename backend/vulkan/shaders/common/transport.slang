@@ -160,6 +160,11 @@ static const uint kReplay = 4;
 static const uint kDarkReplay = 5;
 static const uint kZeroReplay = 6;
 static const uint kStoredReplay = 7;
+static const uint kPersistentReplay = 8;
+// Extra sections allocated only for the two-submission probe.
+static const uint kSourceBsdf = 6;
+static const uint kSourceLight = 7;
+static const uint kSourceHit = 8;
 
 // Primary hits have no continuation origin or throughput to load. Use
 // those two sections only until the first shade, with K=1 implicit.
@@ -187,7 +192,8 @@ bool ProbeReuse() {
 
 bool TermOnly() {
   return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm ||
-      path_constants.gi_control == kStoredReplay || ProbeReuse();
+      path_constants.gi_control == kStoredReplay ||
+      path_constants.gi_control == kPersistentReplay || ProbeReuse();
 }
 
 // Match the CPU oracle's three-source case. Only slot 1 carries the
@@ -232,9 +238,20 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
   light.y = NextRandom(rng);
   light.z = NextRandom(rng);
   light.w = NextRandom(rng);
-  if (path_constants.gi_control == kStoredReplay) {
-    const float4 source = asfloat(LoadSection(kOriginSection, slot));
-    const float4 storedLight = asfloat(LoadSection(kThroughputSection, slot));
+  const bool persistent = path_constants.gi_control == kPersistentReplay;
+  if (persistent && path_constants.accumulated == 0) {
+    StoreSection(kSourceBsdf, slot, asuint(float4(u, 1.0)));
+    StoreSection(kSourceLight, slot, asuint(light));
+    StoreSection(kSourceHit, slot, LoadSection(kHitSection, slot));
+    return SpectrumConstant(0.0);
+  }
+  if (persistent) {
+    if (any(LoadSection(kSourceHit, slot) != LoadSection(kHitSection, slot)))
+      return SpectrumConstant(65536.0);
+  }
+  if (persistent || path_constants.gi_control == kStoredReplay) {
+    const float4 source = asfloat(LoadSection(persistent ? kSourceBsdf : kOriginSection, slot));
+    const float4 storedLight = asfloat(LoadSection(persistent ? kSourceLight : kThroughputSection, slot));
     // Check even draws that replay to null or are unused by a delta light.
     if (any(source != float4(u, 1.0)) || any(storedLight != light))
       return SpectrumConstant(65536.0);

@@ -2,10 +2,22 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_split, check_zero, error
+from gi_control import check_persistent, check_split, check_zero, error
 
 
 class GiControlTests(unittest.TestCase):
+    def test_persistent_pair(self):
+        black = [0.] * (64 * 64 * 3)
+        original = black.copy()
+        original[-1] = 2.
+        mean = [v / 2 for v in original]
+        self.assertEqual(check_persistent(black, mean, original), 0)
+        for pair in ((mean, mean), (black, black), (black, original)):
+            with self.assertRaises(ValueError):
+                check_persistent(*pair, original)
+        with self.assertRaises(ValueError):
+            check_persistent(black, black, black)
+
     def test_zero_weight_image(self):
         image = [0.] * (64 * 64 * 3)
         check_zero(image)

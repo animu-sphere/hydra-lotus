@@ -168,6 +168,18 @@ The boundary probe also runs `zero-replay`, forcing all destination targets
 to zero and requiring exact black. The general benchmark rejects black
 images. Invalid reservoir updates emit a bright diagnostic value.
 
-These checks cover storage between camera and shade dispatches and the
-GPU merge with a single possible winner. They do not exercise persistent receiver records,
-cross-pixel lookup, competing positive weights or history invalidation.
+The boundary probe also runs `persistent-replay` across two calls to
+`RenderScene` without an intervening scene upload. This mode adds three
+16-byte sections per pixel to the Wavefront path buffer. On the first
+submission, eligible primary hits save the seven coordinates, W and the
+instance, primitive and barycentrics. The isolated output must be black.
+On the second submission the probe repeats the same camera sample,
+checks the hit and proposal against the new path and replays the saved
+coordinates. Twice the accumulated mean must match the original term.
+Changing the starting sample index repeats the pair with fresh records.
+
+This probe uses the accumulation count to sequence the test. It assumes
+identical coverage within each pair and only reads eligible slots. It
+does not establish GI history validity independently of accumulation.
+Reprojection, invalidation and competing positive weights still need GPU
+checks before measuring reuse.

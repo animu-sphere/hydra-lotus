@@ -2457,6 +2457,9 @@ public:
     if (settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
         settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1)
       constants.gi_control = GiControl();
+    // Repeat the primary path so the probe can check the previous submission exactly.
+    if (constants.gi_control == kPersistentReplay)
+      constants.sample_index = settings.sample_index;
 #endif
     constants.width = target.width;
     constants.path_capacity = target.width * target.height;
@@ -2562,6 +2565,11 @@ public:
     if (targets.queue_state != VK_NULL_HANDLE)
       return true;
     const VkDeviceSize slots = VkDeviceSize{targets.width} * targets.height;
+    VkDeviceSize path_bytes = kPathStateBytes;
+#if defined(LOTUS_GI_CONTROL)
+    if (GiControl() == kPersistentReplay)
+      path_bytes += 3 * 16; // BSDF and W, light coordinates, primary hit.
+#endif
     const VkDeviceSize state_bytes = kQueueStateWords * sizeof(std::uint32_t);
     if (CreateDeviceBuffer(physical_device_, device_, state_bytes,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -2573,7 +2581,7 @@ public:
             kWavefrontQueues * slots * sizeof(std::uint32_t),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, targets.queue_items,
             targets.queue_items_memory, detail) &&
-        CreateDeviceBuffer(physical_device_, device_, slots * kPathStateBytes,
+        CreateDeviceBuffer(physical_device_, device_, slots * path_bytes,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, targets.paths,
             targets.paths_memory, detail) &&
         CreateHostBuffer(physical_device_, device_, state_bytes,
@@ -3231,6 +3239,7 @@ private:
 
 #if defined(LOTUS_GI_CONTROL)
   static constexpr std::uint32_t kStoredReplay = 7;
+  static constexpr std::uint32_t kPersistentReplay = 8;
   static std::uint32_t GiControl() {
     // One mode per process. Never change ownership within an accumulation.
     static const auto gi_control = []() -> std::uint32_t {
@@ -3243,6 +3252,7 @@ private:
       if (std::strcmp(mode, "dark-replay") == 0) return 5;
       if (std::strcmp(mode, "zero-replay") == 0) return 6;
       if (std::strcmp(mode, "stored-replay") == 0) return kStoredReplay;
+      if (std::strcmp(mode, "persistent-replay") == 0) return kPersistentReplay;
       return 0;
     }();
     return gi_control;

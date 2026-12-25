@@ -62,11 +62,22 @@ def check_zero(image):
     require(len(image) == 64 * 64 * 3 and not any(image), "zero-weight replay was not black")
 
 
+def check_persistent(first, mean, original):
+    require(len(first) == len(mean) == len(original) == 64 * 64 * 3 and not any(first),
+            "persistent capture must start black")
+    require(any(original), "empty persistent control")
+    # The second readback is the mean of a black capture and the replay.
+    delta = error([2 * value for value in mean], original)
+    require(delta <= 1e-5, "persistent replay failed")
+    return delta
+
+
 def boundaries(root, executable, shaders):
     def render(mode):
         path = root / mode
         path.mkdir(parents=True)
-        subprocess.run([executable, shaders, path], check=True,
+        flags = ["--pairs"] if mode in ("persistent-replay", "original-term") else []
+        subprocess.run([executable, shaders, path, *flags], check=True,
                        env=dict(os.environ, LOTUS_GI_CONTROL=mode))
         for name in ("one.pfm", "fractional.pfm"):
             image = read_pfm(path / name)[1]
@@ -77,6 +88,12 @@ def boundaries(root, executable, shaders):
     errors = check_split("mixed", render)
     # The general benchmark rejects black images. Use the raw boundary probe.
     check_zero(render("zero-replay"))
+    render("persistent-replay")
+    for key, first, mean in (("persistent", "mixed.pfm", "mean.pfm"),
+                             ("restart", "restart.pfm", "restart-mean.pfm")):
+        path = root / "persistent-replay"
+        errors[key] = check_persistent(read_pfm(path / first)[1], read_pfm(path / mean)[1],
+                                       read_pfm(root / "original-term" / first)[1])
     return errors
 
 

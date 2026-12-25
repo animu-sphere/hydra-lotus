@@ -52,6 +52,17 @@ path slots and added no allocation or dispatch. It tested only the
 camera-to-shade transfer within one sample. Run the diagnostic command
 below without `--controls` to repeat these checks without the timing campaign.
 
+The `persistent-replay` boundary check on the same GPU used two submissions
+per start (65536 and 65537), repeating the camera sample within each pair.
+Both first images were black. Twice each second image matched its original
+isolated term with zero scaled error. Substituting the first pair's mean
+for the second pair's mean failed the gate with a scaled error of 0.372.
+The one-bounce and fractional-coverage bypass checks passed. The probe
+requested 48 extra bytes per pixel (192 KiB at 64²) in the path buffer
+without adding a dispatch. This checks storage across submissions and
+replacement on a sampling restart. It does not test moving receivers or
+independent GI history resets.
+
 ## Static quality
 
 The [fixed campaign](2026-12-25-transport-baseline.md) used the original

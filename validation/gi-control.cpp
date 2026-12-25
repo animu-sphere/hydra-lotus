@@ -9,8 +9,9 @@
 
 int main(int argc, char** argv) try {
   using namespace Lotus;
-  if (argc != 3)
-    throw std::runtime_error("expected shader and output directories");
+  const bool pairs = argc == 4 && std::strcmp(argv[3], "--pairs") == 0;
+  if (argc != 3 && !pairs)
+    throw std::runtime_error("expected shader and output directories and optional --pairs");
   const auto shaders = ShadersIn(argv[1]);
   FrameStatus status;
   std::string detail;
@@ -36,26 +37,36 @@ int main(int argc, char** argv) try {
   PathTracingSettings settings;
   settings.integrator = Integrator::Wavefront;
   settings.sample_index = 65536;
-  auto render = [&](const char* name, unsigned bounces) {
+  auto render = [&](const char* name, unsigned bounces, const char* replay = nullptr) {
     const auto snapshot = world.Commit();
     const auto upload = renderer->UpdateScene(extraction.Update(snapshot));
     if (upload.status != FrameStatus::Pass || upload.validation_message_count)
       throw std::runtime_error(upload.detail);
     settings.max_bounces = bounces;
-    const auto frame = renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings);
-    if (frame.status != FrameStatus::Pass || frame.validation_message_count ||
-        frame.color.payload.size() != 64 * 64 * 16)
-      throw std::runtime_error(frame.detail);
-    LotusHeadless::RgbImage image{64, 64, {}};
-    image.values.resize(64 * 64 * 3);
-    for (std::size_t i = 0; i < 64 * 64; ++i)
-      std::memcpy(image.values.data() + 3 * i, frame.color.payload.data() + 16 * i, 12);
-    const auto error = LotusHeadless::WritePfm(std::filesystem::path(argv[2]) / name, image);
-    if (!error.empty())
-      throw std::runtime_error(error);
+    auto capture = [&](const char* file) {
+      const auto frame = renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings);
+      if (frame.status != FrameStatus::Pass || frame.validation_message_count ||
+          frame.color.payload.size() != 64 * 64 * 16)
+        throw std::runtime_error(frame.detail);
+      LotusHeadless::RgbImage image{64, 64, {}};
+      image.values.resize(64 * 64 * 3);
+      for (std::size_t i = 0; i < 64 * 64; ++i)
+        std::memcpy(image.values.data() + 3 * i, frame.color.payload.data() + 16 * i, 12);
+      const auto error = LotusHeadless::WritePfm(std::filesystem::path(argv[2]) / file, image);
+      if (!error.empty())
+        throw std::runtime_error(error);
+    };
+    capture(name);
+    if (replay)
+      capture(replay);
   };
   render("one.pfm", 1);
-  render("mixed.pfm", 2);
+  render("mixed.pfm", 2, pairs ? "mean.pfm" : nullptr);
+  if (pairs) {
+    ++settings.sample_index;
+    render("restart.pfm", 2, "restart-mean.pfm");
+    --settings.sample_index;
+  }
   glass.geometry.opacity = 0.5F;
   world.SetMaterial("/materials/red", glass);
   render("fractional.pfm", 2);
