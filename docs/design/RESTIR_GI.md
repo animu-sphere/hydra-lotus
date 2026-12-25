@@ -129,3 +129,15 @@ unexplained bias or failed invalidation. Freeze K, ε, receiver tolerances
 and numerical gates in the experiment brief before measurement. Apply
 the [research stop rule](POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
 if equal-quality gains fail to cover replay and storage costs.
+
+### CPU checks for the fixed experiment
+
+With `LOTUS_GI_CONTROL=ON`, build `lotus-gi-reuse-test` and run
+`ctest --test-dir <build> -R lotus-renderer-gi-reuse --output-on-failure`.
+The [test](../../validation/gi-reuse-test.cpp) supplies synthetic RGB values
+for the [fixed experiment](../reports/2026-12-25-transport-baseline.md).
+It uses the expected depth in the source camera as the denominator for
+relative error. Scene generation covers geometry, materials and lighting.
+Sampling generation covers estimator and sampling changes. Reset on disable.
+The caller must check bounds and supply valid reprojected receiver data.
+GPU traversal, reprojection and buffer lifetime still need independent checks.

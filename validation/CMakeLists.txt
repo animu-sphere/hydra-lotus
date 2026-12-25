@@ -157,6 +157,11 @@ endif()
 set_tests_properties(lotus-renderer-temporal-gpu PROPERTIES SKIP_RETURN_CODE 77)
 
 if(LOTUS_ENABLE_VULKAN AND LOTUS_GI_CONTROL)
+  add_executable(lotus-gi-reuse-test gi-reuse-test.cpp)
+  target_link_libraries(lotus-gi-reuse-test PRIVATE Lotus::Vulkan Lotus::Warnings)
+  add_test(NAME lotus-renderer-gi-reuse COMMAND lotus-gi-reuse-test)
+  lotus_test_tier(fast lotus-renderer-gi-reuse)
+
   add_executable(lotus-gi-control gi-control.cpp ../adapters/common/reference.cpp)
   target_link_libraries(lotus-gi-control PRIVATE Lotus::Vulkan Lotus::Warnings)
   add_dependencies(lotus-gi-control lotus-shaders)
