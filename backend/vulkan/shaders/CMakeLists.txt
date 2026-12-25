@@ -86,7 +86,7 @@ list(APPEND _scene_stages lotus-shader-preview-radiance lotus-shader-preview-sha
 
 # Keep the original pipelines byte-for-byte available when replay is off.
 if(LOTUS_GI_CONTROL)
-  foreach(kernel RANGE 1 3)
+  foreach(kernel RANGE 0 3)
     lotus_add_slang_shader(
       TARGET lotus-shader-gi-${kernel}
       SOURCE wavefront/wavefront.slang INDEX ${kernel} VARIANT gi

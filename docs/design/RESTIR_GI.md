@@ -147,8 +147,18 @@ GPU traversal, reprojection and buffer lifetime still need independent checks.
 Run [gi_control.py](../../scripts/gi_control.py) with the headless renderer
 and boundary probe from the same opt-in build as in the
 [control instructions](../reports/2026-12-25-gi-control.md#reproduction).
-The split checks include two diagnostic modes in the Wavefront shade kernel.
-Both use synthetic source targets in three slots (7, 0, 7 before adding
+The split checks include a same-pixel storage probe, `stored-replay`.
+After a primary hit the camera kernel copies the RNG, skips the four
+primary MIS draws and writes the three BSDF coordinates, W = 1 and four
+light coordinates into the unused origin and throughput sections of the
+path slot. K = 1 is implicit. The first shade reads both sections before
+any continuation can overwrite them. For eligible receivers it checks
+W against one and all seven draws against the ordinary stream, including
+coordinates that produce null events. A mismatch emits a bright diagnostic.
+Replay from the stored values must match the original isolated term within
+the same scaled channel tolerance of 1e-5.
+
+Two more modes use synthetic source targets in three slots (7, 0, 7 before adding
 the floor). The outer slots replay to null. In `dark-replay` the middle
 slot uses the original seven coordinates at the receiver. Evaluate its
 unshadowed target before selection and trace visibility only if selected.
@@ -158,6 +168,6 @@ The boundary probe also runs `zero-replay`, forcing all destination targets
 to zero and requiring exact black. The general benchmark rejects black
 images. Invalid reservoir updates emit a bright diagnostic value.
 
-These checks cover the GPU merge and normalization with a single possible
-winner. They do not exercise source storage, cross-pixel lookup, competing
-positive weights or history invalidation.
+These checks cover storage between camera and shade dispatches and the
+GPU merge with a single possible winner. They do not exercise persistent receiver records,
+cross-pixel lookup, competing positive weights or history invalidation.

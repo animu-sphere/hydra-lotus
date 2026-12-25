@@ -893,7 +893,9 @@ public:
         return false;
       if (!ray_shaders.wavefront.empty()) {
         std::string continuation = ray_shaders.wavefront;
+        bool gi_camera = false;
 #if defined(LOTUS_GI_CONTROL)
+        gi_camera = GiControl() == kStoredReplay;
         if (GiControl() != 0) {
           const auto marker = continuation.rfind("{index}");
           if (marker == std::string::npos ||
@@ -907,7 +909,7 @@ public:
         std::vector<std::uint32_t> compute_words;
         for (std::uint32_t kernel = 0; kernel < kWavefrontKernels; ++kernel) {
           std::optional<std::uint32_t> specialization = kernel;
-          if (!LoadStage(kernel == kCameraKernel ? ray_shaders.wavefront : continuation,
+          if (!LoadStage(kernel == kCameraKernel && !gi_camera ? ray_shaders.wavefront : continuation,
                   specialization, compute_words, detail) ||
               !CreateComputePipeline(compute_words, specialization,
                   wavefront_pipelines_[kernel], detail))
@@ -3228,6 +3230,7 @@ private:
   }
 
 #if defined(LOTUS_GI_CONTROL)
+  static constexpr std::uint32_t kStoredReplay = 7;
   static std::uint32_t GiControl() {
     // One mode per process. Never change ownership within an accumulation.
     static const auto gi_control = []() -> std::uint32_t {
@@ -3239,6 +3242,7 @@ private:
       if (std::strcmp(mode, "replay") == 0) return 4;
       if (std::strcmp(mode, "dark-replay") == 0) return 5;
       if (std::strcmp(mode, "zero-replay") == 0) return 6;
+      if (std::strcmp(mode, "stored-replay") == 0) return kStoredReplay;
       return 0;
     }();
     return gi_control;

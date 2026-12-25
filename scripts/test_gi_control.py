@@ -24,7 +24,7 @@ class GiControlTests(unittest.TestCase):
     def test_independent_products(self, _):
         images = {"off": [3., 1.], "original-term": [2., 0.], "replay-term": [2., 0.],
                   "residual": [1., 1.], "replay": [3., 1.],
-                  "dark-replay": [2. / 3, 0.]}
+                  "stored-replay": [2., 0.], "dark-replay": [2. / 3, 0.]}
         self.assertEqual(max(check_split("test", images.get).values()), 0)
         for name in images:
             with self.subTest(name=name), self.assertRaises(ValueError):

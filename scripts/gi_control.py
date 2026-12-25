@@ -42,11 +42,13 @@ def check_split(scene, render):
     full = render("off")
     original = render("original-term")
     replay = render("replay-term")
+    stored = render("stored-replay")
     residual = render("residual")
     combined = render("replay")
     dark = render("dark-replay")
     require(any(original) and any(residual), "empty lighting component")
     errors = dict(term=error(replay, original),
+                  stored_replay=error(stored, original),
                   dark_replay=error([3 * a for a in dark], original),
                   residual=error(residual, [a - b for a, b in zip(full, original)]),
                   sum=error(combined, full),
