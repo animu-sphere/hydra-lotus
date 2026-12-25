@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <optional>
@@ -187,6 +188,9 @@ struct PathConstants {
   std::uint32_t distant_count;
   // PathTracingSettings::environment_background.
   std::uint32_t environment_background;
+#if defined(LOTUS_GI_CONTROL)
+  std::uint32_t gi_control; // Uses the alignment gap before material_bindings.
+#endif
   // The GPU scene's material binding table, which follows its records.
   std::uint64_t material_bindings;
   // The composed closures' directional albedo tables.
@@ -888,16 +892,29 @@ public:
               restir_spatial_pipeline_))
         return false;
       if (!ray_shaders.wavefront.empty()) {
+        std::string continuation = ray_shaders.wavefront;
+#if defined(LOTUS_GI_CONTROL)
+        if (GiControl() != 0) {
+          const auto marker = continuation.rfind("{index}");
+          if (marker == std::string::npos ||
+              continuation.find_first_of("/\\", marker) != std::string::npos) {
+            detail = "GI control requires indexed Wavefront shaders";
+            return false;
+          }
+          continuation.insert(marker + std::string_view("{index}").size(), ".gi");
+        }
+#endif
         std::vector<std::uint32_t> compute_words;
         for (std::uint32_t kernel = 0; kernel < kWavefrontKernels; ++kernel) {
           std::optional<std::uint32_t> specialization = kernel;
-          if (!LoadStage(ray_shaders.wavefront, specialization, compute_words, detail) ||
+          if (!LoadStage(kernel == kCameraKernel ? ray_shaders.wavefront : continuation,
+                  specialization, compute_words, detail) ||
               !CreateComputePipeline(compute_words, specialization,
                   wavefront_pipelines_[kernel], detail))
             return false;
         }
         std::optional<std::uint32_t> shade = kShadeKernel;
-        if (!LoadStage(ray_shaders.wavefront, shade, compute_words, detail, true) ||
+        if (!LoadStage(continuation, shade, compute_words, detail, true) ||
             !CreateComputePipeline(compute_words, shade, preview_shade_, detail))
           return false;
       }
@@ -2434,6 +2451,11 @@ public:
     constants.accumulated = accumulated_samples_;
     constants.add_sample = add_sample ? 1U : 0U;
     constants.max_bounces = settings.max_bounces;
+#if defined(LOTUS_GI_CONTROL)
+    if (settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
+        settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1)
+      constants.gi_control = GiControl();
+#endif
     constants.width = target.width;
     constants.path_capacity = target.width * target.height;
     const VkRect2D scissor = DataScissor(target);
@@ -2630,6 +2652,14 @@ public:
       evidence.status = FrameStatus::Pass;
       uploaded_scene_ = update.source_scene;
       if (update.materials_changed) {
+#if defined(LOTUS_GI_CONTROL)
+        deterministic_coverage_ = std::all_of(update.materials.begin(), update.materials.end(),
+            [](const SceneMaterial& entry) {
+              const auto& g = entry.material.geometry;
+              return g.opacity_threshold > 0.0F ||
+                     (!g.opacity_texture && (g.opacity == 0.0F || g.opacity == 1.0F));
+            });
+#endif
         preview_only_ = std::all_of(update.materials.begin(), update.materials.end(),
             [](const SceneMaterial& entry) {
               return std::holds_alternative<PreviewSurface>(entry.material.surface);
@@ -3196,6 +3226,22 @@ private:
                         &layout),
         "vkCreatePipelineLayout", detail);
   }
+
+#if defined(LOTUS_GI_CONTROL)
+  static std::uint32_t GiControl() {
+    // One mode per process. Never change ownership within an accumulation.
+    static const auto gi_control = []() -> std::uint32_t {
+      const char* mode = std::getenv("LOTUS_GI_CONTROL");
+      if (!mode) return 0;
+      if (std::strcmp(mode, "original-term") == 0) return 1;
+      if (std::strcmp(mode, "replay-term") == 0) return 2;
+      if (std::strcmp(mode, "residual") == 0) return 3;
+      if (std::strcmp(mode, "replay") == 0) return 4;
+      return 0;
+    }();
+    return gi_control;
+  }
+#endif
 
   // Only substitute the filename. A host directory may contain braces.
   // An indexed module already has its entry point fixed at build time.
@@ -3899,6 +3945,9 @@ private:
   VkPipeline preview_radiance_ = VK_NULL_HANDLE;
   VkPipeline preview_shade_ = VK_NULL_HANDLE;
   bool preview_only_ = true;
+#if defined(LOTUS_GI_CONTROL)
+  bool deterministic_coverage_ = false;
+#endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_validity_pipeline_ = VK_NULL_HANDLE;

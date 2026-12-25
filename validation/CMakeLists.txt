@@ -156,6 +156,12 @@ else()
 endif()
 set_tests_properties(lotus-renderer-temporal-gpu PROPERTIES SKIP_RETURN_CODE 77)
 
+if(LOTUS_ENABLE_VULKAN AND LOTUS_GI_CONTROL)
+  add_executable(lotus-gi-control gi-control.cpp ../adapters/common/reference.cpp)
+  target_link_libraries(lotus-gi-control PRIVATE Lotus::Vulkan Lotus::Warnings)
+  add_dependencies(lotus-gi-control lotus-shaders)
+endif()
+
 add_executable(lotus-restir-gpu-test restir-gpu-test.cpp ../adapters/common/reference.cpp)
 target_link_libraries(lotus-restir-gpu-test PRIVATE Lotus::Vulkan Lotus::Warnings)
 if(LOTUS_ENABLE_VULKAN)

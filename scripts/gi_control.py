@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Check the opt-in Wavefront K=1 replay against independent transport controls."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+from statistics import median
+
+import transport_baseline as controls
+from quality_curve import read_pfm, require
+
+
+def error(actual, expected):
+    require(len(actual) == len(expected) > 0, "inconsistent image lengths")
+    return max(abs(a - b) / max(1., abs(b)) for a, b in zip(actual, expected))
+
+
+def split(root, executable, scene):
+    def render(mode):
+        path = root / scene / mode
+        path.mkdir(parents=True)
+        report = path / "frame.json"
+        subprocess.run([executable, "--benchmark", report, "--benchmark-label", mode,
+                        "--benchmark-workload", scene, "--benchmark-integrator", "wavefront",
+                        "--benchmark-light-sampling", "mis", "--benchmark-size", "64",
+                        "--benchmark-frames", "1", "--benchmark-warmup", "8",
+                        "--benchmark-sample-index", "65536"], check=True,
+                       env=dict(os.environ, LOTUS_GI_CONTROL=mode))
+        controls.baseline.check_report(report, "headless", scene, "wavefront",
+                                       dict(size=64, frames=1, warmup=8, sample_index=65536))
+        shape, image = read_pfm(path / controls.load(report)["scenes"][0]["measurements"]["image"])
+        require(shape == (64, 64), "unexpected image size")
+        return image
+
+    return check_split(scene, render)
+
+
+def check_split(scene, render):
+    full = render("off")
+    original = render("original-term")
+    replay = render("replay-term")
+    residual = render("residual")
+    combined = render("replay")
+    require(any(original) and any(residual), "empty lighting component")
+    errors = dict(term=error(replay, original),
+                  residual=error(residual, [a - b for a, b in zip(full, original)]),
+                  sum=error(combined, full),
+                  split=error([a + b for a, b in zip(residual, replay)], full))
+    print(scene, errors, flush=True)
+    require(max(errors.values()) <= 1e-5, "contribution gate failed")
+    return errors
+
+
+def boundaries(root, executable, shaders):
+    def render(mode):
+        path = root / mode
+        path.mkdir(parents=True)
+        subprocess.run([executable, shaders, path], check=True,
+                       env=dict(os.environ, LOTUS_GI_CONTROL=mode))
+        for name in ("one.pfm", "fractional.pfm"):
+            image = read_pfm(path / name)[1]
+            require(any(image) and error(image, read_pfm(root / "off" / name)[1]) <= 1e-5,
+                    f"{name} did not bypass {mode}")
+        return read_pfm(path / "mixed.pfm")[1]
+
+    return check_split("mixed", render)
+
+
+def campaign(root, baseline, executable):
+    """Use the frozen controls for correctness. Timings are descriptive only."""
+    os.environ["LOTUS_GI_CONTROL"] = "replay"
+    cells = (cell for cell in controls.cells() if cell[1] == "wavefront")
+    controls.capture(root, executable, "GI-K1-replay", campaign=cells)
+    return summarize(root, baseline)
+
+
+def summarize(root, baseline):
+    result = {"identity": {}, "scenes": {}}
+    frozen = controls.load(Path("docs/reports/2026-12-25-transport-baseline.json"))
+    for scene in controls.SCENES:
+        control = frozen["scenes"][scene]
+        require(control["converged"], "unconverged fixture")
+        refs = [controls.measure(controls.directory(baseline, scene, "reference", start, 4096),
+                                 scene, "reference", start, 4096, 1, {}) for start in (0, 4096)]
+        require([r[1] for r in refs] == control["reference_sha256"], "reference changed")
+        target = [(a + b) / 2 for a, b in zip(refs[0][0], refs[1][0])]
+        curve = []
+        for spp, point in zip(controls.SPP, control["wavefront"], strict=True):
+            images, attempts, errors = [], [], []
+            for start, digest in zip(controls.STARTS, point["sha256"], strict=True):
+                def read(folder, identity):
+                    path = controls.directory(folder, scene, "wavefront", start, spp)
+                    return controls.measure(path, scene, "wavefront", start, spp, 2, identity)
+
+                original, sha, _ = read(baseline, {})
+                require(sha == digest, "Wavefront control changed")
+                image, _, runs = read(root, result["identity"])
+                errors.append(error(image, original))
+                require(errors[-1] <= 1e-5, "paired replay failed")
+                images.append(image)
+                attempts.extend(runs)
+            values = controls.metrics(images, target)
+            values.update(samples=spp, max_scaled_error=max(errors),
+                          gpu_total_ms=median(a["gpu_ms"] for a in attempts), attempts=attempts)
+            curve.append(values)
+        point = control["wavefront"][-1]
+        require(curve[-1]["worst_tile_mse"] <= 1.1 * point["worst_tile_mse"] and
+                all(abs(a) <= abs(b) + .001 for a, b in zip(curve[-1]["bias_rgb"], point["bias_rgb"])),
+                "64 spp quality gate failed")
+        result["scenes"][scene] = dict(replay=curve,
+                                       target_ms=controls.target_time(curve, control["target_mse"]))
+    return result
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--headless", type=Path, required=True)
+    parser.add_argument("--probe", type=Path, help="lotus-gi-control from the same build")
+    parser.add_argument("--controls", type=Path, help="also run the static campaign")
+    args = parser.parse_args()
+    args.output.mkdir(parents=True)
+    results = {scene: split(args.output, args.headless, scene) for scene in controls.SCENES}
+    if args.probe:
+        results["mixed"] = boundaries(args.output / "boundaries", args.probe,
+                                      args.headless.parent / "shaders")
+    (args.output / "split.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")
+    if args.controls:
+        summary = campaign(args.output / "campaign", args.controls, args.headless)
+        summary["split"] = results
+        (args.output / "summary.json").write_text(
+            json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")

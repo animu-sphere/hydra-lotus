@@ -84,6 +84,26 @@ lotus_add_slang_shader(
   DEPENDS ${_scene_modules})
 list(APPEND _scene_stages lotus-shader-preview-radiance lotus-shader-preview-shade)
 
+# Keep the original pipelines byte-for-byte available when replay is off.
+if(LOTUS_GI_CONTROL)
+  foreach(kernel RANGE 1 3)
+    lotus_add_slang_shader(
+      TARGET lotus-shader-gi-${kernel}
+      SOURCE wavefront/wavefront.slang INDEX ${kernel} VARIANT gi
+      ENTRIES wavefront_main:compute
+      OPTIONS ${_ray_query_options} -DLOTUS_GI_CONTROL=1
+      DEPENDS ${_scene_modules})
+    list(APPEND _scene_stages lotus-shader-gi-${kernel})
+  endforeach()
+  lotus_add_slang_shader(
+    TARGET lotus-shader-gi-preview
+    SOURCE wavefront/wavefront.slang INDEX 2 VARIANT preview.gi
+    ENTRIES wavefront_main:compute
+    OPTIONS ${_ray_query_options} -DLOTUS_PREVIEW_ONLY=1 -DLOTUS_GI_CONTROL=1
+    DEPENDS ${_scene_modules})
+  list(APPEND _scene_stages lotus-shader-gi-preview)
+endif()
+
 # Present's debug views: the latest frame's debug products as display
 # colours.
 lotus_add_slang_shader(

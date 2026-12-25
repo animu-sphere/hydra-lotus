@@ -19,13 +19,13 @@ P0 tasks are required for this proposal. Run P1 experiments only while the
 evidence supports continuing. P2 is optional. A documented negative result
 can close the evaluation.
 
-- [ ] **LOTUS-RESTIR-GI-01 — Validate the minimal estimator (P1).**
-  Review the [proposed transport contract](../design/RESTIR_GI.md) first.
-  Use the [fixed gates and controls](../reports/2026-12-25-transport-baseline.md).
-  Compare against
-  Reference with reuse disabled. Verify path contributions before enabling
-  reuse. Stop if correctness cannot be established.
+The [no-reuse control](../reports/2026-12-25-gi-control.md) passed the
+[fixed correctness gates](../reports/2026-12-25-transport-baseline.md).
+Repeat its timings sequentially with the reuse candidates.
+
 - [ ] **LOTUS-RESTIR-GI-02 — Compare reuse modes (P1).**
+  Before measuring, check dark-to-bright replay, zero weights and forced
+  history resets under the [transport contract](../design/RESTIR_GI.md).
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

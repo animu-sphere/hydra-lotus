@@ -12,6 +12,9 @@
 module transport;
 
 import bsdf.bsdf;
+#ifdef LOTUS_GI_CONTROL
+import bsdf.lobes;
+#endif
 import sampling.sampling;
 import common.spectrum;
 import common.scene;
@@ -137,6 +140,55 @@ Spectrum DirectLight(SurfaceHit surface, ShadingFrame basis, float3 wo,
   return ShadowedLight(surface, basis, wo, origin, SampleLight(u, origin), medium);
 }
 
+#ifdef LOTUS_GI_CONTROL
+public static const uint kGiReceiver = 2;
+static const uint kOriginalTerm = 1;
+static const uint kReplayTerm = 2;
+// Mode 3 keeps only the ordinary residual.
+static const uint kReplay = 4;
+
+bool TermOnly() {
+  return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm;
+}
+
+bool ContinuousReflection(BsdfClosure closure) {
+  if (closure.model == kPreviewSurfaceClosure)
+    return closure.preview.transmission == 0.0;
+  for (uint i = 0; i < closure.composed.count; ++i) {
+    const Lobe lobe = closure.composed.lobes[i];
+    if (LobeIsDelta(lobe) || LobeScattersToward(lobe, float3(0, 0, -1))) return false;
+  }
+  return closure.composed.count != 0;
+}
+
+// K=1, W=1. Replay the original three BSDF and four light coordinates.
+// The RNG copy supplies the light draws even for a null candidate.
+Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
+    uint rng, Spectrum throughput) {
+  float4 light;
+  light.x = NextRandom(rng);
+  light.y = NextRandom(rng);
+  light.z = NextRandom(rng);
+  light.w = NextRandom(rng);
+  BsdfSampleResult sample;
+  if (!BsdfSample(x.bsdf, wo, u, sample)) return SpectrumConstant(0.0);
+  RayDesc ray;
+  ray.Origin = OffsetRayOrigin(x.position, x.normal);
+  ray.Direction = normalize(basis.ToWorld(sample.wi));
+  ray.TMin = 0.0;
+  ray.TMax = kFloatMax;
+  if (dot(ray.Direction, x.normal) <= 0.0) return SpectrumConstant(0.0);
+  Hit hit;
+  if (!Trace(ray, rng, hit)) return SpectrumConstant(0.0);
+  const SurfaceHit y = ReconstructHit(hit, ray.Direction, SceneMedia(uint4(0)));
+  if (!y.valid_boundary || !ContinuousReflection(y.bsdf)) return SpectrumConstant(0.0);
+  const ShadingFrame frame = MakeShadingFrame(y.shading_normal);
+  const float3 origin = OffsetRayOrigin(y.position, y.normal);
+  return throughput * sample.weight * ShadowedLight(y, frame, frame.ToLocal(-ray.Direction),
+      origin, SampleLight(light, origin), OpenPbrVacuum());
+}
+#endif
+
 // Under BSDF sampling, the parallel lights no sampled direction finds: each
 // through its own shadow ray, drawing no random numbers.
 Spectrum ParallelLights(SurfaceHit surface, ShadingFrame basis, float3 wo,
@@ -188,6 +240,9 @@ public bool ScatterPath(inout PathState path, Hit hit) {
             dot(surface.position - path.ray.Origin, path.ray.Direction),
             false, WeighFoundLight(path), path.lastPdf, medium);
   }
+#ifdef LOTUS_GI_CONTROL
+  if (TermOnly()) path.radiance = SpectrumConstant(0.0);
+#endif
   if (path.depth >= path_constants.max_bounces) {
     return false;
   }
@@ -209,8 +264,22 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   if (ReservoirPrimary(path.depth)) {
     path.radiance = path.radiance + path.throughput * InitialDirectLight(path.pixelIndex, surface, basis, wo);
   } else if (SampleLights()) {
+#ifdef LOTUS_GI_CONTROL
+    const Spectrum direct = path.throughput * DirectLight(surface, basis, wo, path.rngState, medium);
+    const bool owned = path.depth == 1 && (path.flags & kGiReceiver) != 0 &&
+        ContinuousReflection(surface.bsdf);
+    if (TermOnly()) {
+      if (path.depth == 1) {
+        if (owned) path.radiance = direct;
+        return false;
+      }
+    } else if (!owned) {
+      path.radiance = path.radiance + direct;
+    }
+#else
     path.radiance = path.radiance +
         path.throughput * DirectLight(surface, basis, wo, path.rngState, medium);
+#endif
   } else if (path_constants.analytic_count != 0) {
     path.radiance = path.radiance +
         path.throughput * ParallelLights(surface, basis, wo, medium);
@@ -219,6 +288,16 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   u.x = NextRandom(path.rngState);
   u.y = NextRandom(path.rngState);
   u.z = NextRandom(path.rngState);
+#ifdef LOTUS_GI_CONTROL
+  if (path.depth == 0 && path_constants.gi_control != 0) {
+    if (path_constants.light_count != 0 && media.count == 0 && ContinuousReflection(surface.bsdf)) {
+      path.flags |= kGiReceiver;
+      if (path_constants.gi_control == kReplay || path_constants.gi_control == kReplayTerm)
+        path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u, path.rngState, path.throughput);
+    }
+    if (path_constants.gi_control == kReplayTerm) return false;
+  }
+#endif
   BsdfSampleResult sample;
   if (!BsdfSample(surface.bsdf, wo, u, sample)) {
     return false;
@@ -257,6 +336,9 @@ public bool ScatterPath(inout PathState path, Hit hit) {
 // environment's radiance, the image's weighed against light sampling, and
 // that of the analytic lights it crossed.
 public void MissPath(inout PathState path) {
+#ifdef LOTUS_GI_CONTROL
+  if (TermOnly()) return;
+#endif
   Spectrum environment = SpectrumFromRgb(path_constants.environment.xyz);
   if (path_constants.environment_map != 0) {
     environment = environment + EnvironmentRadiance(
