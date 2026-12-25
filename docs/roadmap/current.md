@@ -9,7 +9,94 @@ by the [development strategy](../design/POST_V060_STRATEGY.md).
 The [MaterialX Shading Models milestone](../releases/v0.10.0.md) is closed.
 The [release review](../reports/2026-12-25-v0.10.0-release-gate.md) records
 the mixed-material cost and the limits of the clock comparison.
-No subsequent milestone has been selected.
+
+### Advanced Transport Foundation (v0.11.0 proposal)
+
+The [candidate direction](README.md#later-directions-and-entry-conditions)
+is a bounded ReSTIR GI evaluation (Renderer Phase 7) with an optional path
+guiding study (Renderer Phase 9). The release target remains tentative.
+P0 tasks are required for this proposal. Run P1 experiments only while the
+evidence supports continuing. P2 is optional. A documented negative result
+can close the evaluation.
+
+- [ ] **LOTUS-TRANSPORT-01 — Review the transport contract (P0).**
+  Define eligible paths, measures, PDFs, weights, visibility, expected bias
+  and stop conditions in [design](../design/README.md). Use
+  [Material IR v2](../design/MATERIAL_IR_V2.md) and the shared
+  [BSDF API](../design/BSDF_API.md). Specify eligibility for delta,
+  transmission and layered BSDFs. Route excluded contributions through the
+  existing estimator exactly once. Define GI reservoir ownership, lifetime
+  and invalidation separately from radiance and ReSTIR DI history.
+- [ ] **LOTUS-TRANSPORT-02 — Fix the benchmarks and baseline (P0).**
+  Write the [experiment brief](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
+  in [reports](../reports/README.md). Freeze the hypothesis, fixtures,
+  budget and numerical acceptance thresholds before evaluating candidates.
+  Save reproducible Reference and Wavefront results using the protocol below.
+- [ ] **LOTUS-RESTIR-GI-01 — Validate the minimal estimator (P1).**
+  Start only after contract review and baseline capture. Compare against
+  Reference with reuse disabled. Verify path contributions before enabling
+  reuse. Stop if correctness cannot be established.
+- [ ] **LOTUS-RESTIR-GI-02 — Compare reuse modes (P1).**
+  Measure temporal and spatial reuse separately, then together, against the
+  no-reuse control. Verify invalidation and stop candidates whose gains do
+  not justify their cost.
+- [ ] **LOTUS-RESTIR-GI-03 — Check surviving candidates in motion (P1).**
+  Report bias, variance and local errors alongside ghosting, temporal
+  stability and recovery after camera, object and lighting changes.
+- [ ] **LOTUS-RESTIR-GI-04 — Measure reservoir costs (P1).**
+  Measure incremental reservoir and history residency and bandwidth at
+  1080p and 4K. Compare compression or CPU/GPU layout changes only where
+  measurements justify them.
+- [ ] **LOTUS-GUIDING-01 — Assess path guiding feasibility (P2).**
+  Identify difficult indirect-lighting cases and outline sampling, PDF/MIS
+  handling and a comparison that includes training warmup, updates and guide
+  memory.
+- [ ] **LOTUS-TRANSPORT-03 — Decide and review the release (P0).**
+  Apply the decision criteria below. Report quality, performance, memory,
+  limitations and the decision for each experiment. Explain skipped and
+  stopped work. Complete regression checks, update the roadmap, changelog,
+  release record and relevant design and reference documents, and save
+  build, test, validation and release evidence.
+
+### Measurement protocol
+
+Keep experiments opt-in and host-independent. Run primarily headless.
+Instrument each new GPU pass with timestamps, a debug AOV and memory
+measurements. Keep the research campaign outside ordinary CI.
+
+- Select a small fixed set from Cornell box colour bleeding, occluded
+  interiors or small openings, rough reflection, transmission and layered
+  materials, moving scenes and many lights interacting with NEE/MIS and
+  ReSTIR DI.
+- Record scenes, cameras, resolution, GPU, driver, build settings, random
+  streams, sample budgets and repeat counts. Warm up and repeat timings
+  under matched clocks where possible. Verify convergence of high-sample
+  Reference images and evaluate with independent streams.
+- Compare raw linear HDR images across Reference, Wavefront and each
+  implemented GI mode. Track MSE, local errors, bias and variance over
+  increasing sample counts. Report denoised display quality separately.
+  Record per-pass and whole-frame GPU time, VRAM and time to the same error
+  target, including any failure to reach it.
+
+### Decision and regression criteria
+
+Recommend adoption only for workloads with reproducible time-to-equal-quality
+gains within the agreed correctness, quality and cost limits. Keep promising
+but unresolved cases experimental and document their limits. Stop on
+unverified correctness, inadequate benefit or regressions. Keep the original
+thresholds and comparison set. Follow the
+[research stop rule](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
+and retain the [ReSTIR DI decision](../releases/v0.5.1.md).
+
+Check committed references, Reference and Wavefront, NEE/MIS, ReSTIR DI,
+SVGF, quality presets and Hydra/headless agreement. Preserve the supported
+glTF PBR, Standard Surface, OpenPBR and `UsdPreviewSurface` behaviour.
+Keep NEE/MIS as the default and Reference as the comparison standard.
+The gate requires neither GI adoption nor a path guiding implementation.
+Full ReSTIR PT, neural denoising, spectral rendering, UI redesign and full
+Renderer Phase 7 or Renderer Phase 9 completion are outside scope.
+
+### Open host issue
 
 The [asset gap survey](../reports/2026-10-29-asset-gap-survey.md#decision) also found that `usdrecord --renderer Storm` creates the Lotus
 renderer when `hdLotus` is on the plugin path. Its cause is unexplained and
