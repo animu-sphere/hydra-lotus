@@ -59,7 +59,7 @@ completion of its parent phase.
 | Practical foundation — cross-phase delivery | ✅ every workstream closed ([practical foundation review](../reports/2026-10-28-practical-foundation-closure.md): baseline, top three costs explained and fixed, memory inventory and two adopted reductions; [material foundation review](../reports/2026-10-28-material-foundation-closure.md); [light crossing hierarchy](../reports/2026-10-25-light-crossing-hierarchy.md#decision)); [release gate passed](../reports/2026-10-28-v0.7.0-release-gate.md); selected later-phase subsets only | [v0.7.0](../releases/v0.7.0.md) ([plan](#v070--performance--production-foundation)) |
 | Materials & Lighting — cross-phase delivery | ✅ every task closed, each selected by the [asset gap survey](../reports/2026-10-29-asset-gap-survey.md#decision): a [MaterialX Standard Surface subset](../reports/2026-10-29-materialx-standard-surface.md#decision), a [dielectric transmission lobe](../reports/2026-10-29-dielectric-transmission.md#decision), [texture transforms, per-face materials and primvar colour](../reports/2026-10-31-texture-transforms-subsets-primvars.md#decision), and [skinned meshes](../reports/2026-10-31-skinned-meshes.md#decision); no lighting task, since no asset demonstrated a lighting gap; [release gate passed](../reports/2026-10-31-v0.8.0-release-gate.md); selected subsets only | [v0.8.0](../releases/v0.8.0.md) ([plan](#v080--materials--lighting)) |
 | Interactive Quality — cross-phase delivery | ✅ every task closed under the accepted [contract](../design/INTERACTIVE_QUALITY.md): fixed fixtures and a [baseline](../reports/2026-11-08-interactive-baseline.md), [Interactive and Reference presets and the invalidation table](../reports/2026-11-08-interactive-presets.md), [Balanced settling](../reports/2026-11-08-balanced-settling.md), and [ghosting candidates](../reports/2026-11-09-ghosting-candidates.md#decision) measured with none adopted; [release gate passed](../reports/2026-11-09-v0.9.0-release-gate.md); selected subsets only | [v0.9.0](../releases/v0.9.0.md) ([plan](#v090--interactive-quality)) |
-| MaterialX Shading Models — cross-phase delivery | 🚧 [contract](../design/MATERIALX_SHADING_MODELS.md) and [material IR v2 design](../design/MATERIAL_IR_V2.md) accepted. The shared BSDF API, layer composition, graph translation and glTF PBR are implemented. [Standard Surface and OpenPBR verification](current.md) is in progress. | v0.10.0 ([plan](#v0100--materialx-shading-models)) |
+| MaterialX Shading Models — cross-phase delivery | ✅ Selected subsets delivered under the [contract](../design/MATERIALX_SHADING_MODELS.md). See the [release gate](../reports/2026-12-25-v0.10.0-release-gate.md) for the mixed-model cost and timing limits. | [v0.10.0](../releases/v0.10.0.md) ([plan](#v0100--materialx-shading-models)) |
 
 ## v0.10.0 — MaterialX Shading Models
 
@@ -84,7 +84,8 @@ asset gap ([contract §12](../design/MATERIALX_SHADING_MODELS.md#12-relation-to-
 | LOTUS-MATERIALX-09 (Renderer Phase 8 subset) | MaterialX validation, run from each stage on | Independent reference comparisons and furnace tests per model |
 | LOTUS-MATERIALX-10 | Release gate | The contract's [acceptance](../design/MATERIALX_SHADING_MODELS.md#9-scope-tracking-and-acceptance): integrator parity, no `UsdPreviewSurface` regression, measured performance and memory, per-model compatibility table |
 
-The [active queue](current.md#execution-order) owns the order. Arbitrary
+The [release review](../reports/2026-12-25-v0.10.0-release-gate.md) records the outcome.
+Arbitrary
 BSDF graphs, procedural noise, OSL, dispersion and full subsurface, thin-film
 and volume support are not exit gates. Reference-quality and
 `UsdPreviewSurface` regressions remain disqualifying.

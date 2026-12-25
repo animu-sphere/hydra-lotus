@@ -7,117 +7,44 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-25
+
+The [MaterialX Shading Models release](docs/releases/v0.10.0.md) brings
+three distinct surface models to Hydra, Reference and Wavefront.
+[Mixed scenes](docs/reports/2026-12-25-v0.10.0-release-gate.md) can be
+substantially slower than Preview-only scenes.
+
 ### Added
 
-- The [FBX host session](formations/fbx-host-session/README.md) opens FBX
-  files in `usdview` with usd-fbx-plugins and Lotus.
-- The [OpenPBR subset](docs/reference/SCENE.md#materialx-openpbr)
-  supports textured layers and independent coat normal maps in Hydra
-  and both Vulkan integrators. Closed solids support four
-  nested media. Wavefront path storage grows from 80 to 96 bytes per
-  pixel. Rebuild material consumers and install matching shaders.
+- [glTF PBR](docs/reference/SCENE.md#materialx-gltf-pbr) with alpha modes,
+  emission, IOR, specular controls, thin transmission, clearcoat and sheen.
+- [Standard Surface](docs/reference/SCENE.md#materialx-standard-surface)
+  with separate weights and colours, textured layers, sheen and coat.
+- [OpenPBR](docs/reference/SCENE.md#materialx-openpbr) with fuzz over coat
+  over base, independent coat normals and up to four nested solid media.
+- [MaterialX graph translation](docs/design/MATERIALX_TRANSLATION.md)
+  for constants and a single lookup with per-channel scale and bias per
+  input. Hydra diagnostics identify the input, node and rule.
+- Shared BSDF evaluation, sampling and density queries, layered closures,
+  directional albedo tables, textured fixtures and the opt-in
+  `cornell-materialx-v1` benchmark. Benchmark JSON includes material counts
+  and bytes.
+- OpenStrata host sessions for [glTF](formations/gltf-host-session/README.md)
+  and [FBX](formations/fbx-host-session/README.md) in `usdview`.
 
 ### Changed
 
-- Scenes containing only `UsdPreviewSurface` materials use specialized
-  Vulkan pipelines for reference radiance and wavefront shading.
-  Reinstall both preview shader modules with the matching binaries.
-  [Fixed workloads and ReSTIR images](docs/reports/2026-12-20-materialx-regression.md)
-  match the images from before Standard Surface integration.
-- ReSTIR spatial reuse skips redundant material evaluations for parallel
-  lights. See the [Open Chess Set measurements](docs/reports/2026-12-19-openpbr-renderer.md#spatial-target-reuse)
-  for both Vulkan integrators and a finite-cone comparison.
-- Vulkan renderer creation now loads shaders compiled per pass and kernel.
-  Reinstall the shader directory with the matching binaries. See the
-  [creation timings](docs/reports/2026-12-18-renderer-creation.md).
-- LOTUS-MATERIALX-07 adds [Standard Surface](docs/design/STANDARD_SURFACE.md)
-  to the material IR and both Vulkan integrators. Hydra preserves
-  [Standard Surface inputs](docs/reference/SCENE.md#materialx-standard-surface)
-  including independent weight and colour textures, coat and sheen.
-  Sampling inside glass now reduces the contribution of rare paths with
-  repeated internal reflections. Rebuild consumers of
-  `Lotus::Material` for the new layout. Texture slots grow from 14 to 20,
-  the GPU material record from 144 to 192 bytes and the stored reservoir
-  surface from 160 to 208 bytes.
-- For glTF PBR's extensions the GPU material record grows from 128 to 144
-  bytes and the stored reservoir surface from 144 to 160,
-  `kMaterialTextureInputs` from 7 to 14, and the albedo tables from 75,776
-  to 76,800 floats. A reflecting lobe of a composed closure scatters into
-  the shading normal's hemisphere only. `material-gltf-v1`'s last row now
-  holds a thin film, a thickness and anisotropy, and its Unlit card renders
-  without a reflection lobe; its reference changes in that card alone.
-- The material IR is the [material IR v2](docs/design/MATERIAL_IR_V2.md)
-  (LOTUS-MATERIALX-01): `Lotus::Material` holds a `MaterialGeometry` shared
-  by every shading model and a tagged `surface` whose only model with
-  parameters is `UsdPreviewSurface` (`PreviewSurface`, through `Preview()`).
-  The `StandardSurface` and `OpenPbr` tags are reserved and rejected until
-  their tasks. The GPU material record shrinks from 784 to
-  128 bytes, with texture lookups in a binding table that holds only the
-  inputs a material textures; texture-input slots now put opacity and normal
-  first. Rendered images are unchanged.
-- The fixed benchmarks' JSON records `scene.materials` and
-  `scene.material_bytes`.
-- The Hydra material translator reports through a list of structured
-  diagnostics (kind, input, node and rule) instead of `unsupported`,
-  `connected_inputs` and `unrepresented_inputs`, and the adapter's material
-  warnings name the node at which a translation stopped. An image or a
-  constant in a colour space other than linear Rec.709 or `srgb_texture`, a
-  connected displacement or volume terminal, an authored Standard Surface
-  input its definition does not name, a non-finite or mistyped value, a
-  `closest` or `cubic` filter and `constant` addressing with a non-zero
-  default now warn; none of their pixels change. A float or vector image's
-  colour space is ignored, as MaterialX ignores it.
-
-### Added
-
-- MaterialX's glTF PBR extensions (LOTUS-MATERIALX-06,
-  [contract](docs/design/GLTF_PBR_EXTENSIONS.md)): `Lotus::GltfPbr` gains
-  `ior`, `specular`, `specular_color`, `transmission`, `clearcoat`,
-  `clearcoat_roughness`, a clearcoat normal map, `sheen_color` and
-  `sheen_roughness`, which the Hydra translator reads from
-  `ND_gltf_pbr_surfaceshader` instead of warning. Transmission is glTF's
-  thin surface, the clearcoat has a normal of its own, and the sheen is a
-  new lobe with its own albedo table. The fixture
-  `material-gltf-extensions-v1` and 72 more planes of
-  `renderer.path.gltf_furnace` cover them.
-- An OpenStrata Formation,
-  [`formations/gltf-host-session`](formations/gltf-host-session/README.md),
-  that composes the `lookdev` runtime, usd-gltf-plugins' glTF file format
-  plugin and the Lotus Hydra package, and opens a glTF file in `usdview`
-  with Lotus; its smoke test renders a committed synthetic fixture.
-- MaterialX's glTF PBR surface, its core (LOTUS-MATERIALX-05,
-  [contract](docs/design/GLTF_PBR.md)): `Lotus::GltfPbr` holds base colour,
-  metallic, roughness, emissive and its strength, and the Hydra translator
-  reads `ND_gltf_pbr_surfaceshader`, mapping glTF's alpha modes onto
-  coverage and diagnosing the inputs the model does not represent. It is
-  shaded by its own closure, built from the composed closure's lobes with
-  multiple scattering compensation, under both integrators and in
-  reservoir reuse. The GPU scene uploads the directional albedo tables
-  once (303 KB), and the stored reservoir surface grows from 128 to 144
-  bytes a pixel for the closure's model tag. New: the fixture
-  `material-gltf-v1`, the headless check `renderer.path.gltf_furnace`, the
-  benchmark workload `cornell-gltf-v1`, and glTF PBR's closure in
-  `lotus-bsdf-test`. Every existing reference image is unchanged.
-
-- MaterialX graph translation
-  ([contract](docs/design/MATERIALX_TRANSLATION.md), LOTUS-MATERIALX-04): a
-  Standard Surface input reads a node graph that folds exactly into a
-  constant or one lookup with a per-channel scale and bias: constants,
-  conversions, channel separation and combination, sums, products, mixes
-  and inversions with constants, `ND_tiledimage` tiling, `ND_place2d` and
-  coordinate arithmetic, and glTF's `ND_gltf_image`, `ND_gltf_colorimage`
-  and `ND_gltf_normalmap`; an sRGB constant is decoded. Anything else
-  keeps the input's default and is diagnosed. The `material-graphs-v1`
-  fixture and CTest `lotus-renderer-hydra-material-graph` check it. Existing
-  rendered images are unchanged.
-- Layered BSDFs ([contract](docs/design/LAYERED_BSDF.md), LOTUS-MATERIALX-03):
-  `Lambert`, `GgxSchlick` and `GgxDielectric` lobes with their own normals,
-  composed by `mix`, `add`, `multiply` and `layer` with albedo scaling
-  toward the viewer, Turquin multiple-scattering compensation on GGX
-  reflection, path-length attenuation and one-choice lobe sampling. The
-  directional albedo tables are generated from the lobes by
-  `lotus-bsdf-tables` and checked by `lotus-bsdf-test`. No shading model
-  uses the composition yet; rendered images are unchanged.
+- Rebuild consumers of [Material IR v2](docs/design/MATERIAL_IR_V2.md).
+  `Lotus::Material` now separates geometry from a tagged surface.
+  The GPU uses 192-byte material records plus sparse texture bindings.
+  Wavefront path state grows from 80 to 96 bytes per pixel and the stored
+  ReSTIR receiver from 128 to 208 bytes.
+- Reinstall the complete shader directory with the binaries. Vulkan loads
+  per-pass modules and selects specialized radiance and shading pipelines
+  for Preview-only scenes. ReSTIR spatial reuse skips redundant evaluations
+  for parallel lights.
+- Standard Surface replaces the earlier Preview approximation. Sampling
+  and roulette inside transmitting glass reduce rare high-weight paths.
 
 ## [0.9.0] - 2026-11-09
 
