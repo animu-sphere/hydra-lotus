@@ -1,0 +1,131 @@
+---
+status: proposed
+owner: hydra-lotus
+---
+
+# ReSTIR GI transport contract
+
+LOTUS-TRANSPORT-01 defines an opt-in Wavefront experiment. The question
+is whether reusing choices for one indirect lighting term can reduce noise
+enough to pay for tracing secondary rays again. Reference stays unchanged.
+The control uses the same camera samples, bounce limit and light sampler.
+
+## Contribution ownership
+
+In [ScatterPath](../../backend/vulkan/shaders/common/transport.slang),
+depth zero is the camera hit x. Replace only the throughput-weighted
+`DirectLight` addend at depth one (hit y) reached by a continuous reflection
+at x. Require light sampling, at least one light entry, a bounce limit
+above one and an opaque, non-transmitting x outside any medium. Bypass
+the experiment entirely when these preconditions fail.
+
+Also bypass scenes where any intersection can have fractional coverage.
+Even a rejected foreground hit can consume an extra random draw in
+[scene traversal](../../backend/vulkan/shaders/common/scene.slang)
+before an opaque y. The seven coordinates below cover deterministic
+cutouts, but cannot reproduce stochastic coverage along that ray.
+
+Use the reconstructed [Material IR v2](MATERIAL_IR_V2.md) closure and the
+[BSDF API](BSDF_API.md) in the hit's shading frame. Apply eligibility
+after texture evaluation. If a closure cannot prove the conditions below,
+keep its term on the ordinary path.
+
+| Event | Owner |
+| --- | --- |
+| Continuous diffuse or glossy reflection at x and opaque y with continuous reflection | GI, including opaque layered mixtures and coats with their own normals |
+| Either closure has any delta, transmission or partial coverage component, even if reflection was sampled | Ordinary path, including medium updates and attenuation |
+| Failed sample, wrong geometric side, miss or no scattering at y | Zero GI term. Preserve ordinary termination and miss handling |
+| Camera emission, primary NEE or ReSTIR DI, crossed lights, found emission at y or later, all deeper scattering | Ordinary path with its original MIS weights |
+
+Continue the original path using its original BSDF sample and RNG sequence.
+Consume the original four light draws wherever `DirectLight` would draw
+them. Suppress the ordinary addend **only** for an eligible original
+event. The GI estimate is evaluated for every qualifying x, even when
+the original ray misses or finds an excluded y. Each replay tests its
+own y and contributes zero on exclusion. Never launch ordinary fallback
+paths for replayed candidates. Thus for the original term D and eligibility
+indicator I the ordinary estimate retains (1 − I)D and GI estimates E[ID]
+conditional on x. Gating the whole reservoir on the original y would
+apply the selection twice.
+
+## Measure and weights
+
+Reuse random choices in the unit cube. A fresh proposal u contains three
+uniform BSDF draws and four uniform light draws, with joint density one
+against seven-dimensional volume. Complete unused coordinates from an
+independent stream without advancing the path RNG. Replay u unchanged
+at the destination x, so the shift Jacobian is one. Trace to the new
+first hit with the ordinary offset, sidedness and intersection rules.
+Reconstruct y and sample the light there. No source direction, surface
+area density, radiance or visibility transfers.
+
+For an eligible replay define the unshadowed RGB value
+
+```text
+B(u) = throughput_x * sample_x.weight * BsdfEvaluate_y(wo, wi)
+       * light.radiance * mis / light.pdf
+F(u) = B(u) * ShadowTransmittance(shadow)
+```
+
+Use the same validity checks and shadow segment as `ShadowedLight`.
+The medium factor is unity here. The BSDF value includes the cosine.
+Keep the returned component or mixture weight at x without another
+division by its PDF. At y use the light's solid-angle PDF and the power
+heuristic against the full `BsdfPdf`. For a delta light use its sampling
+mass and MIS weight one. These factors already account for mapping the
+uniform draws through the samplers. Preserve the complementary BSDF-hit
+weight on the original continuation.
+
+1. For the no-reuse control return F directly using the original draws.
+   A one-entry reservoir must reproduce it, including zero.
+2. For reuse, construct each source reservoir from a fixed K independent
+   fresh draws (including the original). Select proportional to
+   h = max(abs(B.r), abs(B.g), abs(B.b)) + ε, with a fixed positive
+   finite ε in scene radiance units. Set B to zero for null events.
+   Store selected u and W = sum(h) / (K h_selected). Even a source
+   with all null events exports a uniform draw. K = 1 gives W = 1.
+3. Merge the local source and accepted sources at the destination.
+   Recompute B for each. Select with weights a = W * max(abs(B.rgb))
+   using the largest channel magnitude. For N sources return
+   F_selected * sum(a) / (N * max(abs(B_selected.rgb))).
+   Count zero weights in N. Return black if all vanish. Trace the
+   selected shadow at the destination even on a temporal match.
+
+Conditioned on the inputs, final selection averages W times destination F.
+Taking the source selection expectation cancels h and gives the mean
+over its K uniform proposals. The positive floor preserves support when
+a dark source maps to a bright destination. Use independent selection
+draws and choose source addresses before inspecting proposal values.
+No extra bias is intended relative to the finite-depth baseline. Reuse
+can correlate pixels and frames, and a poor target can amplify variance.
+Clipping W, dropping dark sources or reusing stale visibility can bias
+the result. Count non-finite weights as validation failures.
+
+## Lifetime and checks
+
+Wavefront owns two per-view, per-pixel buffers of fresh source records
+(u, W, K, validity, frame and scene generation, receiver identity, depth
+and geometric normal). Finish all fresh writes before spatial reads.
+Use a fixed neighbour pattern in the current buffer and at most one
+reprojected previous-frame source. Reject out-of-bounds, disoccluded,
+incompatible or stale receivers using only primary data. Never export
+merged results. Swap after reads complete and expire after one frame.
+
+Invalidate on camera cuts, missing reprojection, scene edits including
+geometry, materials and lighting, resolution or sampling changes, mode
+switches and explicit resets. For continuous camera motion require a
+matching primitive and consistent reprojected depth and normal. Release
+storage when disabled. Keep GI validity and allocation separate from
+radiance accumulation, SVGF and DI. Clearing accumulated colour for a
+camera move alone does not validate or invalidate a GI match.
+
+Before reuse, compare the isolated term and residual against ordinary
+Wavefront with identical draws, including mixed eligible/excluded hits,
+occlusion, delta lights and bounce limits one and two. Check the sum
+against independent converged Reference images. Test dark-to-bright
+replay, all-zero weights and forced history resets. Record per-pass GPU
+time, debug AOVs and buffer costs. Stop on double counting, lost support,
+unexplained bias or failed invalidation. Freeze K, ε, receiver tolerances
+and numerical gates in the experiment brief before measurement. Apply
+the [research stop rule](POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
+if equal-quality gains fail to cover replay and storage costs.

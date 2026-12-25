@@ -6,6 +6,7 @@ in [reference](../reference/README.md); phase and release status belongs in the
 
 | Document | Owns |
 | --- | --- |
+| [RESTIR_GI.md](RESTIR_GI.md) | Proposed one-bounce indirect lighting experiment, contribution ownership, replay weights and reservoir lifetime. |
 | [POST_V060_STRATEGY.md](POST_V060_STRATEGY.md) | Practical-renderer priorities, measurement/adoption rules and research stop rules. |
 | [DESIGN_POLICY.md](DESIGN_POLICY.md) | Renderer purpose, boundaries, light transport design and decision principles. |
 | [ROADMAP_POLICY.md](ROADMAP_POLICY.md) | Renderer phase goals, scope, exit criteria and validation strategy. |
