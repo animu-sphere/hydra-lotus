@@ -232,6 +232,9 @@ void Camera(uint index) {
   InterlockedAdd(queue_state[RayDescriptor(0) + kCountWord], 1);
   Hit hit;
   if (Trace(path.ray, path.rngState, hit)) {
+#ifdef LOTUS_GI_CONTROL
+    StoreGiProposal(slot, path.rngState);
+#endif
     StoreSection(kDirectionSection, slot,
         Pack(path.ray.Direction, path.ray.TMax));
     StoreRadiance(slot, path);

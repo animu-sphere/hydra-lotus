@@ -14,6 +14,7 @@ module transport;
 import bsdf.bsdf;
 #ifdef LOTUS_GI_CONTROL
 import bsdf.lobes;
+import common.path_state;
 import sampling.reservoir;
 #endif
 import sampling.sampling;
@@ -158,6 +159,27 @@ static const uint kReplayTerm = 2;
 static const uint kReplay = 4;
 static const uint kDarkReplay = 5;
 static const uint kZeroReplay = 6;
+static const uint kStoredReplay = 7;
+
+// Primary hits have no continuation origin or throughput to load. Use
+// those two sections only until the first shade, with K=1 implicit.
+public void StoreGiProposal(uint slot, uint rng) {
+  if (path_constants.gi_control != kStoredReplay || path_constants.light_count == 0) return;
+  // Skip the four primary MIS light draws on a private RNG copy.
+  for (uint i = 0; i < 4; ++i) NextRandom(rng);
+  float4 bsdf;
+  bsdf.x = NextRandom(rng);
+  bsdf.y = NextRandom(rng);
+  bsdf.z = NextRandom(rng);
+  bsdf.w = 1.0;
+  float4 light;
+  light.x = NextRandom(rng);
+  light.y = NextRandom(rng);
+  light.z = NextRandom(rng);
+  light.w = NextRandom(rng);
+  StoreSection(kOriginSection, slot, asuint(bsdf));
+  StoreSection(kThroughputSection, slot, asuint(light));
+}
 
 bool ProbeReuse() {
   return path_constants.gi_control == kDarkReplay || path_constants.gi_control == kZeroReplay;
@@ -165,7 +187,7 @@ bool ProbeReuse() {
 
 bool TermOnly() {
   return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm ||
-      ProbeReuse();
+      path_constants.gi_control == kStoredReplay || ProbeReuse();
 }
 
 // Match the CPU oracle's three-source case. Only slot 1 carries the
@@ -204,12 +226,22 @@ bool ContinuousReflection(BsdfClosure closure) {
 // K=1, W=1. Replay the original three BSDF and four light coordinates.
 // The RNG copy supplies the light draws even for a null candidate.
 Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
-    uint rng, Spectrum throughput) {
+    uint rng, Spectrum throughput, uint slot) {
   float4 light;
   light.x = NextRandom(rng);
   light.y = NextRandom(rng);
   light.z = NextRandom(rng);
   light.w = NextRandom(rng);
+  if (path_constants.gi_control == kStoredReplay) {
+    const float4 source = asfloat(LoadSection(kOriginSection, slot));
+    const float4 storedLight = asfloat(LoadSection(kThroughputSection, slot));
+    // Check even draws that replay to null or are unused by a delta light.
+    if (any(source != float4(u, 1.0)) || any(storedLight != light))
+      return SpectrumConstant(65536.0);
+    u = source.xyz;
+    light = storedLight;
+    throughput = throughput * source.w;
+  }
   BsdfSampleResult sample;
   if (!BsdfSample(x.bsdf, wo, u, sample)) return SpectrumConstant(0.0);
   RayDesc ray;
@@ -342,10 +374,11 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   if (path.depth == 0 && path_constants.gi_control != 0) {
     if (path_constants.light_count != 0 && media.count == 0 && ContinuousReflection(surface.bsdf)) {
       path.flags |= kGiReceiver;
-      if (path_constants.gi_control == kReplay || path_constants.gi_control == kReplayTerm || ProbeReuse())
-        path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u, path.rngState, path.throughput);
+      if (path_constants.gi_control == kReplay || (TermOnly() && path_constants.gi_control != kOriginalTerm))
+        path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u,
+            path.rngState, path.throughput, path.pixelIndex);
     }
-    if (path_constants.gi_control == kReplayTerm || ProbeReuse()) return false;
+    if (TermOnly() && path_constants.gi_control != kOriginalTerm) return false;
   }
 #endif
   BsdfSampleResult sample;

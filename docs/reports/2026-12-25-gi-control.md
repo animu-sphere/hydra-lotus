@@ -44,6 +44,14 @@ exact black. Both new modes passed the one-bounce and fractional-coverage
 bypass checks. These synthetic source tests establish no timing benefit
 and do not test history. The archived GI-01 measurements predate them.
 
+On 2026-12-26 the `stored-replay` probe used the same settings on an
+RTX A5000. The maximum scaled channel error against the original term
+was zero for Cornell, many lights and the mixed boundary fixture. Both
+bypass checks passed. The probe used 32 bytes per primary hit in existing
+path slots and added no allocation or dispatch. It tested only the
+camera-to-shade transfer within one sample. Run the diagnostic command
+below without `--controls` to repeat these checks without the timing campaign.
+
 ## Static quality
 
 The [fixed campaign](2026-12-25-transport-baseline.md) used the original
