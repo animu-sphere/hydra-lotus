@@ -6,12 +6,14 @@
 #include <cstring>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 
 int main(int argc, char** argv) try {
   using namespace Lotus;
-  const bool pairs = argc == 4 && std::strcmp(argv[3], "--pairs") == 0;
+  const bool history = argc == 4 && std::strcmp(argv[3], "--history") == 0;
+  const bool pairs = history || (argc == 4 && std::strcmp(argv[3], "--pairs") == 0);
   if (argc != 3 && !pairs)
-    throw std::runtime_error("expected shader and output directories and optional --pairs");
+    throw std::runtime_error("expected shader and output directories and optional --pairs or --history");
   const auto shaders = ShadersIn(argv[1]);
   FrameStatus status;
   std::string detail;
@@ -37,14 +39,14 @@ int main(int argc, char** argv) try {
   PathTracingSettings settings;
   settings.integrator = Integrator::Wavefront;
   settings.sample_index = 65536;
-  auto render = [&](const char* name, unsigned bounces, const char* replay = nullptr) {
+  auto render = [&](const char* name, unsigned bounces, const char* replay = nullptr,
+                    bool check_history = false) {
     const auto snapshot = world.Commit();
     const auto upload = renderer->UpdateScene(extraction.Update(snapshot));
     if (upload.status != FrameStatus::Pass || upload.validation_message_count)
       throw std::runtime_error(upload.detail);
     settings.max_bounces = bounces;
-    auto capture = [&](const char* file) {
-      const auto frame = renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings);
+    auto save = [&](const std::string& file, const GpuFrameEvidence& frame) {
       if (frame.status != FrameStatus::Pass || frame.validation_message_count ||
           frame.color.payload.size() != 64 * 64 * 16)
         throw std::runtime_error(frame.detail);
@@ -56,12 +58,29 @@ int main(int argc, char** argv) try {
       if (!error.empty())
         throw std::runtime_error(error);
     };
-    capture(name);
+    const auto draw = ExtractDrawSummary(snapshot);
+    save(name, renderer->RenderScene(draw, target, 1, settings));
     if (replay)
-      capture(replay);
+      save(replay, renderer->RenderScene(draw, target, 1, settings));
+    if (check_history) {
+      // Keep the progressive mean intact across each temporal discontinuity.
+      TemporalFrameSettings temporal;
+      for (unsigned i = 0; i < 9; ++i) {
+        temporal.camera_cut = i == 3;
+        if (i == 5)
+          ++temporal.history_key;
+        if (i == 7)
+          ++temporal.frame_index;
+        const auto frame = renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings);
+        save("history-" + std::to_string(i) + ".pfm", frame);
+        if (frame.samples_per_pixel != i + 3)
+          throw std::runtime_error("GI reset disturbed progressive radiance");
+        ++temporal.frame_index;
+      }
+    }
   };
   render("one.pfm", 1);
-  render("mixed.pfm", 2, pairs ? "mean.pfm" : nullptr);
+  render("mixed.pfm", 2, pairs ? "mean.pfm" : nullptr, history);
   if (pairs) {
     ++settings.sample_index;
     render("restart.pfm", 2, "restart-mean.pfm");

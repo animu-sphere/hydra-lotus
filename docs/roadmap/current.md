@@ -28,9 +28,10 @@ Repeat its timings sequentially with the reuse candidates.
   [opt-in test](../../validation/gi-reuse-test.cpp) cover K=1 selection,
   zero weights, receiver compatibility and forced history resets.
   The [GPU probes](../design/RESTIR_GI.md#gpu-reservoir-checks) cover
-  same-pixel storage across submissions, dark-to-bright replay and zero weights.
-  Before measuring, verify independent GI history validity, reprojection and forced resets
-  on the GPU under the [transport contract](../design/RESTIR_GI.md).
+  same-pixel storage, dark-to-bright replay, zero weights and static-view
+  history resets while progressive radiance continues. Before measuring,
+  verify reprojection, per-pixel rejection, remaining invalidation cases
+  and competing positive weights under the [transport contract](../design/RESTIR_GI.md).
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

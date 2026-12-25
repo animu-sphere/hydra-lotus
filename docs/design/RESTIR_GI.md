@@ -178,8 +178,19 @@ checks the hit and proposal against the new path and replays the saved
 coordinates. Twice the accumulated mean must match the original term.
 Changing the starting sample index repeats the pair with fresh records.
 
-This probe uses the accumulation count to sequence the test. It assumes
-identical coverage within each pair and only reads eligible slots. It
-does not establish GI history validity independently of accumulation.
-Reprojection, invalidation and competing positive weights still need GPU
-checks before measuring reuse.
+The host chooses capture or replay using a separate source key. It records
+the view, windows, scene generation, sampling settings, light crossing
+method and whether the call belongs to a temporal stream. Publish the key
+after the submission fence signals. Discard it when the path buffer is
+destroyed or the temporal stream loses its previous frame. The probe
+assumes identical coverage and only reads eligible slots.
+
+After the first pair, `--history` makes nine metadata-only temporal calls
+with progressive radiance still accumulating. Entry, a camera cut, a
+history key change and a frame gap each require a black capture followed
+by replay. A further uninterrupted replay before the cut checks that a
+valid source survives more than one read. Recover each contribution from
+successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
+black or the original term at the same 1e-5 threshold. Camera motion still
+forces a fresh capture. Reprojection, per-pixel rejection and competing
+positive weights still need GPU checks before measuring reuse.

@@ -437,6 +437,17 @@ struct AccumulationKey {
   bool operator==(const AccumulationKey&) const = default;
 };
 
+#if defined(LOTUS_GI_CONTROL)
+// The storage probe repeats an identical primary path. Until reprojection
+// is available, a camera change must force a new capture.
+struct GiSourceKey {
+  AccumulationKey view;
+  LightCrossing crossing;
+  bool temporal;
+  bool operator==(const GiSourceKey&) const = default;
+};
+#endif
+
 bool Invert(const Matrix4& matrix, Matrix4& inverse) {
   double rows[4][8]{};
   for (int row = 0; row < 4; ++row) {
@@ -1198,6 +1209,9 @@ public:
     // nothing to add, one submission writes the accumulated mean again.
     std::uint32_t submissions = frame_count;
     std::uint32_t samples_to_add = 0;
+#if defined(LOTUS_GI_CONTROL)
+    std::optional<GiSourceKey> source;
+#endif
     if (pass == FramePass::Radiance) {
       const AccumulationKey key{ray_constants_.world_to_clip, target.width,
           target.height, target.display_window, target.data_window,
@@ -1215,7 +1229,15 @@ public:
                     std::min(settings.max_samples, accumulated_samples_);
       samples_to_add = std::min(frame_count, room);
       submissions = std::max(samples_to_add, 1U);
+#if defined(LOTUS_GI_CONTROL)
+      if (GiControl() == kPersistentReplay && samples_to_add && GiEligible(settings))
+        source = GiSourceKey{key, settings.light_crossing, rendering_temporal_};
+#endif
     }
+#if defined(LOTUS_GI_CONTROL)
+    if (gi_source_ != source)
+      gi_source_.reset();
+#endif
     // A path's last scattering event is at depth max_bounces. Without a
     // previous sample to go by, every bounce is a round.
     WavefrontSchedule wavefront;
@@ -1253,6 +1275,9 @@ public:
       if (trace && !WritePathConstants(target, settings, add_sample, detail)) {
         return Evidence(FrameStatus::Fail, detail);
       }
+#if defined(LOTUS_GI_CONTROL)
+      gi_source_.reset();
+#endif
       laps.Lap(host.prepare_ms);
       // A failure here may leave the command buffer pending, so it can never
       // be recorded again.
@@ -1272,6 +1297,10 @@ public:
       }
       laps.Lap(host.wait_ms);
       ++completion_;
+#if defined(LOTUS_GI_CONTROL)
+      // Only a completed submission can provide records to the next one.
+      gi_source_ = source;
+#endif
       if (add_sample) {
         ++accumulated_samples_;
       }
@@ -1782,6 +1811,11 @@ public:
     // changed from progressive rendering (the Reference preset) to temporal.
     if (frame.reset_reason == TemporalResetReason::ExplicitReset)
       frame.reset_reason = TemporalResetReason::RenderSettingsChanged;
+#if defined(LOTUS_GI_CONTROL)
+    // Cuts, gaps and history key changes invalidate even an identical view.
+    if (!frame.previous)
+      gi_source_.reset();
+#endif
     const TemporalTransportKey radiance_key{settings.integrator, settings.light_sampling,
         settings.restir_proposal,
         settings.restir_candidates, settings.restir_temporal, settings.restir_max_history_candidates,
@@ -2454,12 +2488,14 @@ public:
     constants.add_sample = add_sample ? 1U : 0U;
     constants.max_bounces = settings.max_bounces;
 #if defined(LOTUS_GI_CONTROL)
-    if (settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
-        settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1)
+    if (GiEligible(settings))
       constants.gi_control = GiControl();
     // Repeat the primary path so the probe can check the previous submission exactly.
-    if (constants.gi_control == kPersistentReplay)
+    if (constants.gi_control == kPersistentReplay) {
       constants.sample_index = settings.sample_index;
+      if (!gi_source_)
+        constants.gi_control = kCaptureSource;
+    }
 #endif
     constants.width = target.width;
     constants.path_capacity = target.width * target.height;
@@ -2597,6 +2633,10 @@ public:
   }
 
   void DestroyWavefront(Targets& t) {
+#if defined(LOTUS_GI_CONTROL)
+    if (&t == &scene_targets_)
+      gi_source_.reset();
+#endif
     if (t.queue_mapped != nullptr)
       vkUnmapMemory(device_, t.queue_readback_memory);
     vkDestroyBuffer(device_, t.queue_readback, nullptr);
@@ -3240,6 +3280,11 @@ private:
 #if defined(LOTUS_GI_CONTROL)
   static constexpr std::uint32_t kStoredReplay = 7;
   static constexpr std::uint32_t kPersistentReplay = 8;
+  static constexpr std::uint32_t kCaptureSource = 9;
+  bool GiEligible(const PathTracingSettings& settings) const {
+    return settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
+           settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1;
+  }
   static std::uint32_t GiControl() {
     // One mode per process. Never change ownership within an accumulation.
     static const auto gi_control = []() -> std::uint32_t {
@@ -3963,6 +4008,7 @@ private:
   bool preview_only_ = true;
 #if defined(LOTUS_GI_CONTROL)
   bool deterministic_coverage_ = false;
+  std::optional<GiSourceKey> gi_source_;
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;

@@ -2,10 +2,21 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_persistent, check_split, check_zero, error
+from gi_control import check_history, check_persistent, check_split, check_zero, error
 
 
 class GiControlTests(unittest.TestCase):
+    def test_history_resets_and_recovery(self):
+        # Cumulative number of replays. The first two submissions included one.
+        counts = [1, 2, 3, 3, 4, 4, 5, 5, 6]
+        frames = [[n / spp] for spp, n in enumerate(counts, 3)]
+        self.assertLess(max(check_history([1.], [.5], frames).values()), 1e-5)
+        for i in range(len(frames)):
+            stale = frames.copy()
+            stale[i] = [(counts[i] + 1) / (i + 3)]
+            with self.subTest(index=i), self.assertRaises(ValueError):
+                check_history([1.], [.5], stale)
+
     def test_persistent_pair(self):
         black = [0.] * (64 * 64 * 3)
         original = black.copy()

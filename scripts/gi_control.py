@@ -72,6 +72,24 @@ def check_persistent(first, mean, original):
     return delta
 
 
+def check_history(original, mean, frames):
+    # Two progressive samples precede the temporal calls. Recover the new
+    # contribution from consecutive means so a stale replay cannot hide.
+    events = ("entry", "replay", "continuous", "cut", "after_cut",
+              "key", "after_key", "gap", "after_gap")
+    require(len(frames) == len(events) and any(original), "incomplete GI history check")
+    black = [0.] * len(original)
+    errors = {}
+    for count, (event, frame) in enumerate(zip(events, frames), 3):
+        require(len(frame) == len(mean) == len(original), "inconsistent GI frame sizes")
+        sample = [count * a - (count - 1) * b for a, b in zip(frame, mean)]
+        expected = black if event in ("entry", "cut", "key", "gap") else original
+        errors[event] = error(sample, expected)
+        require(errors[event] <= 1e-5, f"GI history failed at {event}")
+        mean = frame
+    return errors
+
+
 def boundaries(root, executable, shaders):
     def render(mode):
         path = root / mode
@@ -89,11 +107,20 @@ def boundaries(root, executable, shaders):
     # The general benchmark rejects black images. Use the raw boundary probe.
     check_zero(render("zero-replay"))
     render("persistent-replay")
+    path = root / "persistent-replay"
     for key, first, mean in (("persistent", "mixed.pfm", "mean.pfm"),
                              ("restart", "restart.pfm", "restart-mean.pfm")):
-        path = root / "persistent-replay"
         errors[key] = check_persistent(read_pfm(path / first)[1], read_pfm(path / mean)[1],
                                        read_pfm(root / "original-term" / first)[1])
+    # Keep the sample-index restart above independent of temporal stream changes.
+    path = root / "history"
+    path.mkdir()
+    subprocess.run([executable, shaders, path, "--history"], check=True,
+                   env=dict(os.environ, LOTUS_GI_CONTROL="persistent-replay"))
+    history = check_history(read_pfm(root / "original-term" / "mixed.pfm")[1],
+                            read_pfm(path / "mean.pfm")[1],
+                            [read_pfm(path / f"history-{i}.pfm")[1] for i in range(9)])
+    errors.update({f"history_{key}": value for key, value in history.items()})
     return errors
 
 

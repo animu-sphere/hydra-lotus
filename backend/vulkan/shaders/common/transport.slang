@@ -161,6 +161,7 @@ static const uint kDarkReplay = 5;
 static const uint kZeroReplay = 6;
 static const uint kStoredReplay = 7;
 static const uint kPersistentReplay = 8;
+static const uint kCaptureSource = 9;
 // Extra sections allocated only for the two-submission probe.
 static const uint kSourceBsdf = 6;
 static const uint kSourceLight = 7;
@@ -193,7 +194,8 @@ bool ProbeReuse() {
 bool TermOnly() {
   return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm ||
       path_constants.gi_control == kStoredReplay ||
-      path_constants.gi_control == kPersistentReplay || ProbeReuse();
+      path_constants.gi_control == kPersistentReplay ||
+      path_constants.gi_control == kCaptureSource || ProbeReuse();
 }
 
 // Match the CPU oracle's three-source case. Only slot 1 carries the
@@ -239,7 +241,7 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
   light.z = NextRandom(rng);
   light.w = NextRandom(rng);
   const bool persistent = path_constants.gi_control == kPersistentReplay;
-  if (persistent && path_constants.accumulated == 0) {
+  if (path_constants.gi_control == kCaptureSource) {
     StoreSection(kSourceBsdf, slot, asuint(float4(u, 1.0)));
     StoreSection(kSourceLight, slot, asuint(light));
     StoreSection(kSourceHit, slot, LoadSection(kHitSection, slot));
