@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Opt-in GI ownership probes. The research script compares the five products.
+// Opt-in GI ownership and reservoir probes for scripts/gi_control.py.
 #include "../adapters/common/reference.hpp"
 #include <lotus/vulkan_backend.hpp>
 

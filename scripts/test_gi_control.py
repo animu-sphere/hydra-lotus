@@ -2,10 +2,19 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_split, error
+from gi_control import check_split, check_zero, error
 
 
 class GiControlTests(unittest.TestCase):
+    def test_zero_weight_image(self):
+        image = [0.] * (64 * 64 * 3)
+        check_zero(image)
+        image[-1] = 1e-8
+        with self.assertRaises(ValueError):
+            check_zero(image)
+        with self.assertRaises(ValueError):
+            check_zero([])
+
     def test_channel_gate(self):
         self.assertAlmostEqual(error([.001, 1001], [0, 1000]), .001)
         with self.assertRaises(ValueError):
@@ -14,7 +23,8 @@ class GiControlTests(unittest.TestCase):
     @patch("builtins.print")
     def test_independent_products(self, _):
         images = {"off": [3., 1.], "original-term": [2., 0.], "replay-term": [2., 0.],
-                  "residual": [1., 1.], "replay": [3., 1.]}
+                  "residual": [1., 1.], "replay": [3., 1.],
+                  "dark-replay": [2. / 3, 0.]}
         self.assertEqual(max(check_split("test", images.get).values()), 0)
         for name in images:
             with self.subTest(name=name), self.assertRaises(ValueError):

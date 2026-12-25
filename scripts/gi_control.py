@@ -44,14 +44,20 @@ def check_split(scene, render):
     replay = render("replay-term")
     residual = render("residual")
     combined = render("replay")
+    dark = render("dark-replay")
     require(any(original) and any(residual), "empty lighting component")
     errors = dict(term=error(replay, original),
+                  dark_replay=error([3 * a for a in dark], original),
                   residual=error(residual, [a - b for a, b in zip(full, original)]),
                   sum=error(combined, full),
                   split=error([a + b for a, b in zip(residual, replay)], full))
     print(scene, errors, flush=True)
     require(max(errors.values()) <= 1e-5, "contribution gate failed")
     return errors
+
+
+def check_zero(image):
+    require(len(image) == 64 * 64 * 3 and not any(image), "zero-weight replay was not black")
 
 
 def boundaries(root, executable, shaders):
@@ -66,7 +72,10 @@ def boundaries(root, executable, shaders):
                     f"{name} did not bypass {mode}")
         return read_pfm(path / "mixed.pfm")[1]
 
-    return check_split("mixed", render)
+    errors = check_split("mixed", render)
+    # The general benchmark rejects black images. Use the raw boundary probe.
+    check_zero(render("zero-replay"))
+    return errors
 
 
 def campaign(root, baseline, executable):

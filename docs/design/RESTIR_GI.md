@@ -141,3 +141,23 @@ relative error. Scene generation covers geometry, materials and lighting.
 Sampling generation covers estimator and sampling changes. Reset on disable.
 The caller must check bounds and supply valid reprojected receiver data.
 GPU traversal, reprojection and buffer lifetime still need independent checks.
+
+### GPU reservoir checks
+
+Run [gi_control.py](../../scripts/gi_control.py) with the headless renderer
+and boundary probe from the same opt-in build as in the
+[control instructions](../reports/2026-12-25-gi-control.md#reproduction).
+The split checks include two diagnostic modes in the Wavefront shade kernel.
+Both use synthetic source targets in three slots (7, 0, 7 before adding
+the floor). The outer slots replay to null. In `dark-replay` the middle
+slot uses the original seven coordinates at the receiver. Evaluate its
+unshadowed target before selection and trace visibility only if selected.
+All three slots count, so three times the result must match the original
+isolated term within the scaled channel tolerance of 1e-5.
+The boundary probe also runs `zero-replay`, forcing all destination targets
+to zero and requiring exact black. The general benchmark rejects black
+images. Invalid reservoir updates emit a bright diagnostic value.
+
+These checks cover the GPU merge and normalization with a single possible
+winner. They do not exercise source storage, cross-pixel lookup, competing
+positive weights or history invalidation.
