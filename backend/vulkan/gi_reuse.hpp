@@ -8,6 +8,10 @@
 #include <cmath>
 #include <stdexcept>
 
+namespace Lotus {
+class OffscreenRenderer;
+}
+
 namespace Lotus::vulkan_internal::gi {
 
 // CPU oracle for the fixed K=1 experiment. Each key identifies seven
@@ -39,6 +43,9 @@ inline void Merge(Reservoir& destination, const Reservoir& source, Rgb replay, f
 enum class Mode { Spatial,
   Temporal,
   Combined };
+
+// Private opt-in renderer control. The public renderer ABI stays unchanged.
+void SetMode(OffscreenRenderer& renderer, Mode mode);
 
 struct HistoryKey {
   std::uint64_t scene_generation;

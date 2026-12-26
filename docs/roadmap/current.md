@@ -35,9 +35,10 @@ Repeat its timings sequentially with the reuse candidates.
   instance, primitive, depth and normal per pixel. The probes check
   expiry and recovery after stream interruptions, scene edits, changes
   to sampling, windows and resolution, and bypass through BSDF sampling
-  or Reference. [Temporal reuse](../design/RESTIR_GI.md#wavefront-proposal-reuse)
-  now evaluates fresh proposals from accepted pixels. Check invalidation
-  between live reuse modes and release of disabled storage before timing.
+  or Reference. [Proposal reuse](../design/RESTIR_GI.md#wavefront-proposal-reuse)
+  evaluates accepted temporal and right-neighbour proposals. The same
+  renderer checks all six transitions among temporal, spatial and combined
+  reuse. Check release of disabled storage before timing.
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

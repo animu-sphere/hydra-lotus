@@ -274,3 +274,17 @@ at the 1e-5 gate. Require visible changes in both directions, no changes
 outside the previous image and exact replay after restarting the pair.
 This exercises record exchange and recovery, without claiming convergence
 or a timing improvement.
+
+The same renderer can select Temporal, Spatial or Combined with the
+private [mode control](../../backend/vulkan/gi_reuse.hpp). Spatial reads
+one fresh right neighbour inside the data rectangle. Check its identity,
+depth and normal in the current view. Combined streams the local proposal,
+then the accepted spatial and temporal proposals, in that order. A mode
+change drops the previous source before the next read. Selecting the
+current mode again preserves it. Spatial never publishes temporal history.
+
+The probe visits all six directed mode changes without intervening cuts.
+A first Combined image must equal Spatial, and a first Temporal image
+must equal the local control. A second Combined frame must differ from
+both single modes. Check the rightmost column against the local control
+to catch row wrapping.

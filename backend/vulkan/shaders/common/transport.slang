@@ -60,6 +60,13 @@ bool WeighFoundLight(PathState path) {
 static const uint kReproject = 12;
 static const uint kCaptureAddress = 13;
 static const uint kTemporalReuse = 14;
+static const uint kSpatialReuse = 15;
+static const uint kCombinedReuse = 16;
+
+bool LiveReuse() {
+  return path_constants.gi_control >= kTemporalReuse && path_constants.gi_control <= kCombinedReuse;
+}
+
 static const uint kSourceAddress = 6;
 static const uint kSourceGeometry = 7;
 #endif
@@ -78,7 +85,7 @@ public PathState StartPath(uint2 pixel) {
   u.y = NextRandom(path.rngState);
   float2 film = float2(pixel) + 0.5 + SampleBoxFilter(u);
 #ifdef LOTUS_GI_CONTROL
-  if (path_constants.gi_control == kTemporalReuse)
+  if (LiveReuse())
     path_constants.gi_write[path.pixelIndex].receiver = uint4(0);
   if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject) {
     film = float2(pixel) + 0.5;
@@ -194,7 +201,7 @@ float ViewDepth(float4x4 viewMatrix, float3 position) {
 
 // Only fresh proposals cross the camera-to-shade barrier. K=1 implies W=1.
 public void StoreGiProposal(uint slot, uint rng, Hit hit, float3 direction) {
-  if ((path_constants.gi_control != kStoredReplay && path_constants.gi_control != kTemporalReuse) ||
+  if ((path_constants.gi_control != kStoredReplay && !LiveReuse()) ||
       path_constants.light_count == 0) return;
   // Skip the four primary MIS light draws on a private RNG copy.
   for (uint i = 0; i < 4; ++i) NextRandom(rng);
@@ -208,7 +215,7 @@ public void StoreGiProposal(uint slot, uint rng, Hit hit, float3 direction) {
   light.y = NextRandom(rng);
   light.z = NextRandom(rng);
   light.w = NextRandom(rng);
-  if (path_constants.gi_control == kTemporalReuse) {
+  if (LiveReuse()) {
     const SurfaceHit x = ReconstructHit(hit, direction);
     if (!x.valid_boundary || !ContinuousReflection(x.bsdf)) return;
     GiRecord fresh;
@@ -356,7 +363,7 @@ Spectrum EvaluateGi(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u, float
   const float3 origin = OffsetRayOrigin(y.position, y.normal);
   const LightSample candidate = SampleLight(light, origin);
   const float3 outgoing = frame.ToLocal(-ray.Direction);
-  if (path_constants.gi_control == kTemporalReuse) {
+  if (LiveReuse()) {
     shadow.Origin = origin;
     shadow.Direction = candidate.direction;
     shadow.TMin = 0.0;
@@ -410,7 +417,20 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
     light = storedLight;
     throughput = throughput * source.w;
   }
-  const bool reuse = path_constants.gi_control == kTemporalReuse;
+  const bool reuse = LiveReuse();
+  // The camera barrier makes the right neighbour's fresh record immutable.
+  // Check the data rectangle before computing the linear address.
+  bool spatial = false;
+  if (path_constants.gi_control == kSpatialReuse || path_constants.gi_control == kCombinedReuse) {
+    const uint4 rect = path_constants.data_rect;
+    if (slot % path_constants.width + 1 < rect.x + rect.z) {
+      const uint4 record = path_constants.gi_write[slot + 1].receiver;
+      const float depth = ViewDepth(path_constants.gi_current_view, x.position);
+      if (record.w != 0 && record.x == slot + 1)
+        spatial = ReceiverStatus(record, LoadSection(kHitSection, slot).xy,
+            float4(x.normal, depth), path_constants.gi_write[slot + 1].geometry) == 1;
+    }
+  }
   uint previous = kNoReservoirSample;
   if (reuse && path_constants.gi_read != 0) {
     const uint address = PreviousGiSlot(x.position);
@@ -429,11 +449,16 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
   uint selection = SeedRandom(slot, path_constants.sample_index ^ 0x9e3779b9u);
   Spectrum chosen = SpectrumConstant(0.0);
   RayDesc segment = (RayDesc)0;
-  const uint count = previous == kNoReservoirSample ? 1 : 2;
+  const uint count = 1 + uint(spatial) + uint(previous != kNoReservoirSample);
   [loop] for (uint i = 0; i < count; ++i) {
-    if (i == 1) {
-      GiRecord* history = (GiRecord*)path_constants.gi_read;
-      const GiRecord source = history[previous];
+    if (i != 0) {
+      GiRecord source;
+      if (i == 1 && spatial) {
+        source = path_constants.gi_write[slot + 1];
+      } else {
+        GiRecord* history = (GiRecord*)path_constants.gi_read;
+        source = history[previous];
+      }
       if (source.bsdf.w != 1.0) return SpectrumConstant(65536.0);
       u = source.bsdf.xyz;
       light = source.light;
@@ -561,7 +586,7 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   if (path.depth == 0 && path_constants.gi_control != 0) {
     if (path_constants.light_count != 0 && media.count == 0 && ContinuousReflection(surface.bsdf)) {
       path.flags |= kGiReceiver;
-      if (path_constants.gi_control == kReplay || path_constants.gi_control == kTemporalReuse ||
+      if (path_constants.gi_control == kReplay || LiveReuse() ||
           (TermOnly() && path_constants.gi_control != kOriginalTerm))
         path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u,
             path.rngState, path.throughput, path.pixelIndex);

@@ -2,10 +2,26 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_history, check_motion, check_persistent, check_reuse, check_split, check_zero, error
+from gi_control import (check_history, check_modes, check_motion, check_persistent,
+                        check_reuse, check_split, check_zero, error)
 
 
 class GiControlTests(unittest.TestCase):
+    def test_mode_changes(self):
+        fresh = [1.] * (64 * 64 * 3)
+        spatial, temporal, combined = ([v] + fresh[1:] for v in (2., 3., 4.))
+        images = {"control": fresh, "first": fresh, "reuse": temporal,
+                  "spatial": spatial, "spatial-old": spatial, "spatial-return": spatial,
+                  "temporal": temporal, "temporal-cold": fresh, "temporal-return": fresh,
+                  "combined-cold": spatial, "combined-return": spatial, "combined": combined}
+        check_modes(images.get)
+        wrap = spatial.copy()
+        wrap[191] = 3.
+        for change in ({"combined-cold": combined}, {"combined": spatial},
+                       {"temporal-return": temporal}, {"spatial": wrap, "spatial-return": wrap}):
+            with self.assertRaises(ValueError):
+                check_modes({**images, **change}.get)
+
     def test_temporal_proposal_recovery(self):
         fresh = [1.] * (64 * 64 * 3)
         changed = fresh.copy()

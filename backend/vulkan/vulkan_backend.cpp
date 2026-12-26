@@ -18,6 +18,9 @@
 #include <vulkan/vulkan.h>
 
 #include "gpu_scene.hpp"
+#if defined(LOTUS_GI_CONTROL)
+#include "gi_reuse.hpp"
+#endif
 #include "presentation.hpp"
 #include "temporal_metadata.hpp"
 #include "vulkan_internal.hpp"
@@ -753,6 +756,16 @@ struct Targets {
 
 class VulkanOffscreenRenderer final : public OffscreenRenderer {
 public:
+#if defined(LOTUS_GI_CONTROL)
+  void SetGiMode(vulkan_internal::gi::Mode mode) {
+    if (GiControl() != kTemporalReuse)
+      throw std::logic_error("GI mode changes require the temporal-reuse pipeline");
+    if (gi_mode_ != mode) {
+      gi_source_.reset();
+      gi_mode_ = mode;
+    }
+  }
+#endif
   ~VulkanOffscreenRenderer() override {
     if (device_ != VK_NULL_HANDLE) {
       vkDeviceWaitIdle(device_);
@@ -1266,6 +1279,8 @@ public:
         source->view.world_to_clip = {};
         // A fresh temporal batch offsets the RNG but keeps the same stream.
         source->view.sample_index = gi_stream_start_;
+        if (gi_mode_ == vulkan_internal::gi::Mode::Spatial)
+          source.reset();
         for (auto& buffer : gi_records_) {
           if (!EnsureTemporalBuffer(buffer, VkDeviceSize{target.width} * target.height * 64,
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
@@ -2548,6 +2563,10 @@ public:
       constants.gi_control = GiControl();
     if (constants.gi_control == kTemporalReuse) {
       if (gi_active_) {
+        if (gi_mode_ == vulkan_internal::gi::Mode::Spatial)
+          constants.gi_control = kSpatialReuse;
+        if (gi_mode_ == vulkan_internal::gi::Mode::Combined)
+          constants.gi_control = kCombinedReuse;
         constants.gi_previous_clip = gi_previous_clip_;
         constants.gi_source_view = gi_previous_view_;
         constants.gi_current_view = gi_current_view_;
@@ -3367,12 +3386,14 @@ private:
   static constexpr std::uint32_t kReproject = 12;
   static constexpr std::uint32_t kCaptureAddress = 13;
   static constexpr std::uint32_t kTemporalReuse = 14;
+  static constexpr std::uint32_t kSpatialReuse = 15;
+  static constexpr std::uint32_t kCombinedReuse = 16;
   bool GiEligible(const PathTracingSettings& settings) const {
     return settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
            settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1;
   }
   static std::uint32_t GiControl() {
-    // One mode per process. Never change ownership within an accumulation.
+    // The process selects the pipeline. A live renderer can switch reuse modes.
     static const auto gi_control = []() -> std::uint32_t {
       const char* mode = std::getenv("LOTUS_GI_CONTROL");
       if (!mode) return 0;
@@ -4106,6 +4127,7 @@ private:
   std::uint32_t gi_write_ = 0;
   std::uint32_t gi_stream_start_ = 0;
   bool gi_active_ = false;
+  vulkan_internal::gi::Mode gi_mode_ = vulkan_internal::gi::Mode::Temporal;
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;
@@ -4206,6 +4228,12 @@ private:
 #endif
 
 } // namespace
+
+#if defined(LOTUS_GI_CONTROL)
+void vulkan_internal::gi::SetMode(OffscreenRenderer& renderer, Mode mode) {
+  dynamic_cast<VulkanOffscreenRenderer&>(renderer).SetGiMode(mode);
+}
+#endif
 
 std::unique_ptr<OffscreenRenderer> CreateOffscreenRenderer(
     const std::string& vertex_shader, const std::string& fragment_shader,

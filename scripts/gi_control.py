@@ -151,6 +151,24 @@ def check_reuse(load):
     return dict(forward=compare(control, forward, 12, 8), reverse=compare(first, load("reverse"), -12, -8))
 
 
+def check_modes(load):
+    # A cold combined frame has only the spatial candidates. A cold
+    # temporal frame has only the local proposal. Check both directions.
+    for event, baseline in (("combined-cold", "spatial-old"), ("combined-return", "spatial-old"),
+                            ("temporal-cold", "first"), ("temporal-return", "first"),
+                            ("temporal", "reuse"), ("spatial-return", "spatial")):
+        require(load(event) == load(baseline), f"GI history mismatch at {event}")
+    control, spatial, combined = load("control"), load("spatial"), load("combined")
+    require(len(control) == len(spatial) == len(combined) == 64 * 64 * 3, "wrong mode image size")
+    require(error(spatial, control) > 1e-5 and error(combined, spatial) > 1e-5 and
+            error(combined, load("reuse")) > 1e-5, "missing spatial or temporal contribution")
+    for row in range(64):
+        end = (row + 1) * 64 * 3
+        require(error(spatial[end - 3:end], control[end - 3:end]) <= 1e-5,
+                "right neighbour wrapped to the next row")
+    require(max(map(abs, spatial + combined)) < 65536, "invalid GI mode output")
+
+
 def check_resets(root):
     errors = {}
     path = root / "persistent-replay"
@@ -214,7 +232,11 @@ def boundaries(root, executable, shaders):
     path.mkdir()
     subprocess.run([executable, shaders, path, "--reuse"], check=True,
                    env=dict(os.environ, LOTUS_GI_CONTROL="temporal-reuse"))
-    errors["reuse"] = check_reuse(lambda event: read_pfm(path / f"{event}.pfm")[1])
+    def load_reuse(event):
+        return read_pfm(path / f"{event}.pfm")[1]
+
+    errors["reuse"] = check_reuse(load_reuse)
+    check_modes(load_reuse)
     return errors
 
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Opt-in GI ownership and reservoir probes for scripts/gi_control.py.
 #include "../adapters/common/reference.hpp"
+#include "../backend/vulkan/gi_reuse.hpp"
 #include <lotus/vulkan_backend.hpp>
 
 #include <cstring>
@@ -84,6 +85,25 @@ int main(int argc, char** argv) try {
         step("cut.pfm", snapshot, true);
         step("restart.pfm", previous, true);
         step("again.pfm", snapshot, false);
+        using vulkan_internal::gi::Mode;
+        using vulkan_internal::gi::SetMode;
+        // Cover all directed transitions without a cut or a new renderer.
+        SetMode(*renderer, Mode::Spatial);
+        step("spatial-old.pfm", previous, false);
+        step("spatial.pfm", snapshot, false);
+        SetMode(*renderer, Mode::Combined);
+        step("combined-cold.pfm", previous, false);
+        SetMode(*renderer, Mode::Combined); // Idempotent, keep the capture.
+        step("combined.pfm", snapshot, false);
+        SetMode(*renderer, Mode::Temporal);
+        step("temporal-cold.pfm", previous, false);
+        step("temporal.pfm", snapshot, false);
+        SetMode(*renderer, Mode::Combined);
+        step("combined-return.pfm", previous, false);
+        SetMode(*renderer, Mode::Spatial);
+        step("spatial-return.pfm", snapshot, false);
+        SetMode(*renderer, Mode::Temporal);
+        step("temporal-return.pfm", previous, false);
         return;
       }
       save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
