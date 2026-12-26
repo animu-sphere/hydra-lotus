@@ -7,6 +7,23 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-26
+
+The [Advanced Transport evaluation](docs/releases/v0.11.0.md) keeps
+NEE/MIS as the default and Reference as the comparison standard.
+
+### Added
+
+- An opt-in headless Wavefront experiment for depth-one indirect lighting.
+  Local replay, temporal, spatial and combined reuse require a separate
+  build with `LOTUS_GI_CONTROL=ON`.
+- [Static comparisons](docs/reports/2026-12-26-gi-comparison.md) against
+  Reference and Wavefront. Spatial reuse reduced error but none of the
+  candidates reached the target earlier. All three missed the required
+  speedup on many lights.
+- A [path guiding feasibility study](docs/reports/2026-12-26-path-guiding.md)
+  covering sampling, MIS, training cost and memory.
+
 ## [0.10.0] - 2026-12-25
 
 The [MaterialX Shading Models release](docs/releases/v0.10.0.md) brings
