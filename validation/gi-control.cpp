@@ -48,12 +48,13 @@ int main(int argc, char** argv) try {
       throw std::runtime_error(upload.detail);
     settings.max_bounces = bounces;
     auto save = [&](const std::string& file, const GpuFrameEvidence& frame) {
+      const std::size_t pixels = std::size_t{target.width} * target.height;
       if (frame.status != FrameStatus::Pass || frame.validation_message_count ||
-          frame.color.payload.size() != 64 * 64 * 16)
+          frame.color.payload.size() != pixels * 16)
         throw std::runtime_error(frame.detail);
-      LotusHeadless::RgbImage image{64, 64, {}};
-      image.values.resize(64 * 64 * 3);
-      for (std::size_t i = 0; i < 64 * 64; ++i)
+      LotusHeadless::RgbImage image{target.width, target.height, {}};
+      image.values.resize(pixels * 3);
+      for (std::size_t i = 0; i < pixels; ++i)
         std::memcpy(image.values.data() + 3 * i, frame.color.payload.data() + 16 * i, 12);
       const auto error = LotusHeadless::WritePfm(std::filesystem::path(argv[2]) / file, image);
       if (!error.empty())
@@ -68,6 +69,20 @@ int main(int argc, char** argv) try {
       save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
       ++temporal.frame_index;
       save(name, renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings));
+      // A lookup cannot become the next frame's fresh source.
+      ++temporal.frame_index;
+      save("expired.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
+      // Interrupt a live capture. With no prior temporal frame, the next
+      // call must capture again even though the scene and settings match.
+      save("interrupt.pfm", renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings));
+      ++temporal.frame_index;
+      const auto resumed = renderer->RenderTemporalScene(previous, target, 1, temporal, settings);
+      if (!resumed.temporal.previous.empty() ||
+          resumed.temporal.reset_reason != TemporalResetReason::RenderSettingsChanged)
+        throw std::runtime_error("missing temporal discontinuity");
+      save("resumed.pfm", resumed);
+      ++temporal.frame_index;
+      save("recovered.pfm", renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings));
       return;
     }
     const auto draw = ExtractDrawSummary(snapshot);
@@ -77,17 +92,27 @@ int main(int argc, char** argv) try {
     if (check_history) {
       // Keep the progressive mean intact across each temporal discontinuity.
       TemporalFrameSettings temporal;
-      for (unsigned i = 0; i < 9; ++i) {
+      for (unsigned i = 0; i < 15; ++i) {
         temporal.camera_cut = i == 3;
         if (i == 5)
           ++temporal.history_key;
         if (i == 7)
           ++temporal.frame_index;
-        const auto frame = renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings);
+        if (i == 9)
+          settings.light_crossing = LightCrossing::Linear;
+        // Ordinary submissions explicitly reset the temporal stream. Keep
+        // the frame index contiguous to isolate the reset from a gap.
+        const bool ordinary = i == 11 || i == 12;
+        const auto frame = ordinary ? renderer->RenderScene(draw, target, 1, settings)
+                                    : renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings);
+        if (i == 13 && (!frame.temporal.previous.empty() ||
+                           frame.temporal.reset_reason != TemporalResetReason::RenderSettingsChanged))
+          throw std::runtime_error("expected reset on returning to temporal rendering");
         save("history-" + std::to_string(i) + ".pfm", frame);
         if (frame.samples_per_pixel != i + 3)
           throw std::runtime_error("GI reset disturbed progressive radiance");
-        ++temporal.frame_index;
+        if (!ordinary)
+          ++temporal.frame_index;
       }
     }
   };
@@ -110,6 +135,43 @@ int main(int argc, char** argv) try {
   glass.geometry.opacity = 0.5F;
   world.SetMaterial("/materials/red", glass);
   render("fractional.pfm", 2);
+  if (pairs && !history) {
+    // Each pair starts from the previous pair's live source. The original
+    // term process supplies the independent first-sample image after each edit.
+    auto pair = [&](const std::string& event, unsigned bounces = 2) {
+      render((event + ".pfm").c_str(), bounces, (event + "-mean.pfm").c_str());
+    };
+    glass.geometry.opacity = 1;
+    world.SetMaterial("/materials/red", glass);
+    pair("opaque");
+    world.RemoveMesh("/cornell/short");
+    pair("geometry");
+    Preview(glass).roughness = 0.25F;
+    world.SetMaterial("/materials/red", glass);
+    pair("material");
+    sun.radiance = {2, 1, 1};
+    world.SetLight("/sun", sun);
+    pair("lighting");
+    auto camera = world.Commit().camera;
+    camera.view[12] += 0.1F;
+    world.SetCamera(camera);
+    pair("camera");
+    pair("bounces", 3);
+    settings.light_sampling = LightSampling::Bsdf;
+    render("bsdf.pfm", 3);
+    settings.light_sampling = LightSampling::Mis;
+    pair("mis", 3);
+    settings.integrator = Integrator::Reference;
+    render("reference.pfm", 3);
+    settings.integrator = Integrator::Wavefront;
+    pair("wavefront", 3);
+    target.data_window = {4, 4, 56, 56};
+    pair("data", 3);
+    target.display_window = {2, 2, 60, 60};
+    pair("display", 3);
+    target.width = 72;
+    pair("resize", 3);
+  }
   return 0;
 } catch (const std::exception& error) {
   std::cerr << error.what() << '\n';

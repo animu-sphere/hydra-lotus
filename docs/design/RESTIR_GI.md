@@ -202,10 +202,22 @@ after the submission fence signals. Discard it when the path buffer is
 destroyed or the temporal stream loses its previous frame. The probe
 assumes identical coverage and only reads eligible slots.
 
-After the first pair, `--history` makes nine metadata-only temporal calls
-with progressive radiance still accumulating. Entry, a camera cut, a
-history key change and a frame gap each require a black capture followed
-by replay. A further uninterrupted replay before the cut checks that a
+The `--pairs` sequence repeats the black capture and replay comparison
+after restoring opaque coverage, removing geometry, editing a material,
+changing light intensity, translating the camera and changing bounce
+count. Switch to BSDF sampling and back to MIS, then to Reference and
+back to Wavefront. Require agreement between the two bypass images in
+each disabled mode and fresh captures on return. Change the data window,
+display window and target width (64 to 72) separately. Match each replay
+to the original term rendered with that edit at the expected extent.
+
+After the first pair, `--history` makes 15 calls while progressive
+radiance continues. Temporal entry, a camera cut, a history key change,
+a frame gap, a light crossing method change, an ordinary submission and
+temporal re-entry each require a black capture followed by replay.
+Keep the temporal indices consecutive across the two ordinary calls
+and check the explicit reset reason on return.
+A further uninterrupted replay before the cut checks that a
 valid source survives more than one read. Recover each contribution from
 successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
 black or the original term at the same 1e-5 threshold. Camera motion still
@@ -214,8 +226,8 @@ forces a fresh capture in this same-pixel mode.
 The separate `reproject` probe runs `--motion` with centred camera rays.
 It initializes a 16-byte slot and identity record per pixel, including
 misses. Eligible receivers also write a 16-byte geometric normal and
-source-view depth. The
-second temporal submission transforms eligible hits by the previous
+source-view depth. The second temporal submission transforms eligible
+hits by the previous
 Vulkan world-to-clip matrix and inverts the unchanged viewport mapping.
 Check clip and data bounds before loading the source. The diagnostic
 image returns the stored one-based coordinates and receiver status, or (0, 0, 2)
@@ -229,5 +241,12 @@ primitive, +1.1% depth, normal cosine 0.94, −0.9% depth or normal
 cosine 0.96 respectively. Expect statuses (1, 3, 4, 5, 6, 7, 1, 1).
 Require all eight cases and outside coverage. Compare against expected
 depth in the previous view with 1% relative tolerance and require a
-normal dot product of at least 0.95. This probe
-does not yet replay a proposal across frames.
+normal dot product of at least 0.95.
+
+The third frame must capture again because the lookup consumed the
+source. Interrupt that capture with an ordinary call and verify that
+the temporal stream resumes without previous metadata. Both the
+interruption and resumed capture must be black. The next lookup must
+reproduce the first diagnostic image exactly. The probe checks addresses
+and compatibility. Cross-pixel proposal replay and switching between
+live reuse modes remain part of the candidate implementation.

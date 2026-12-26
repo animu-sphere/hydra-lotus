@@ -69,8 +69,8 @@ def check_zero(image):
     require(len(image) == 64 * 64 * 3 and not any(image), "zero-weight replay was not black")
 
 
-def check_persistent(first, mean, original):
-    require(len(first) == len(mean) == len(original) == 64 * 64 * 3 and not any(first),
+def check_persistent(first, mean, original, width=64):
+    require(len(first) == len(mean) == len(original) == width * 64 * 3 and not any(first),
             "persistent capture must start black")
     require(any(original), "empty persistent control")
     # The second readback is the mean of a black capture and the replay.
@@ -79,18 +79,22 @@ def check_persistent(first, mean, original):
     return delta
 
 
+HISTORY_EVENTS = ("entry", "replay", "continuous", "cut", "after_cut",
+                  "key", "after_key", "gap", "after_gap", "crossing", "after_crossing",
+                  "ordinary", "after_ordinary", "return", "after_return")
+
+
 def check_history(original, mean, frames):
     # Two progressive samples precede the temporal calls. Recover the new
     # contribution from consecutive means so a stale replay cannot hide.
-    events = ("entry", "replay", "continuous", "cut", "after_cut",
-              "key", "after_key", "gap", "after_gap")
-    require(len(frames) == len(events) and any(original), "incomplete GI history check")
+    require(len(frames) == len(HISTORY_EVENTS) and any(original), "incomplete GI history check")
     black = [0.] * len(original)
     errors = {}
-    for count, (event, frame) in enumerate(zip(events, frames), 3):
+    for count, (event, frame) in enumerate(zip(HISTORY_EVENTS, frames), 3):
         require(len(frame) == len(mean) == len(original), "inconsistent GI frame sizes")
         sample = [count * a - (count - 1) * b for a, b in zip(frame, mean)]
-        expected = black if event in ("entry", "cut", "key", "gap") else original
+        expected = black if event in ("entry", "cut", "key", "gap", "crossing",
+                                      "ordinary", "return") else original
         errors[event] = error(sample, expected)
         require(errors[event] <= 1e-5, f"GI history failed at {event}")
         mean = frame
@@ -121,6 +125,24 @@ def check_motion(image):
                 depth=stripes[4], normal=stripes[5])
 
 
+def check_resets(root):
+    errors = {}
+    path = root / "persistent-replay"
+    for event in ("opaque", "geometry", "material", "lighting", "camera", "bounces",
+                  "mis", "wavefront", "data", "display", "resize"):
+        width = 72 if event == "resize" else 64
+        first = read_pfm(path / f"{event}.pfm")
+        mean = read_pfm(path / f"{event}-mean.pfm")
+        original = read_pfm(root / "original-term" / f"{event}.pfm")
+        require(first[0] == mean[0] == original[0] == (width, 64), f"wrong extent at {event}")
+        errors[event] = check_persistent(first[1], mean[1], original[1], width)
+    for event in ("bsdf", "reference"):
+        bypass = read_pfm(path / f"{event}.pfm")[1]
+        control = read_pfm(root / "original-term" / f"{event}.pfm")[1]
+        require(any(bypass) and error(bypass, control) <= 1e-5, f"failed GI bypass at {event}")
+    return errors
+
+
 def boundaries(root, executable, shaders):
     def render(mode):
         path = root / mode
@@ -138,6 +160,7 @@ def boundaries(root, executable, shaders):
     # The general benchmark rejects black images. Use the raw boundary probe.
     check_zero(render("zero-replay"))
     render("persistent-replay")
+    errors["resets"] = check_resets(root)
     path = root / "persistent-replay"
     for key, first, mean in (("persistent", "mixed.pfm", "mean.pfm"),
                              ("restart", "restart.pfm", "restart-mean.pfm")):
@@ -150,14 +173,17 @@ def boundaries(root, executable, shaders):
                    env=dict(os.environ, LOTUS_GI_CONTROL="persistent-replay"))
     history = check_history(read_pfm(root / "original-term" / "mixed.pfm")[1],
                             read_pfm(path / "mean.pfm")[1],
-                            [read_pfm(path / f"history-{i}.pfm")[1] for i in range(9)])
+                            [read_pfm(path / f"history-{i}.pfm")[1] for i in range(len(HISTORY_EVENTS))])
     errors.update({f"history_{key}": value for key, value in history.items()})
     path = root / "motion"
     path.mkdir()
     subprocess.run([executable, shaders, path, "--motion"], check=True,
                    env=dict(os.environ, LOTUS_GI_CONTROL="reproject"))
-    check_zero(read_pfm(path / "capture.pfm")[1])
-    errors["motion"] = check_motion(read_pfm(path / "motion.pfm")[1])
+    for event in ("capture", "expired", "interrupt", "resumed"):
+        check_zero(read_pfm(path / f"{event}.pfm")[1])
+    motion = read_pfm(path / "motion.pfm")[1]
+    errors["motion"] = check_motion(motion)
+    require(read_pfm(path / "recovered.pfm")[1] == motion, "GI reprojection did not recover")
     return errors
 
 

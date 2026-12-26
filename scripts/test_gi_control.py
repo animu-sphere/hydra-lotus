@@ -24,7 +24,7 @@ class GiControlTests(unittest.TestCase):
 
     def test_history_resets_and_recovery(self):
         # Cumulative number of replays. The first two submissions included one.
-        counts = [1, 2, 3, 3, 4, 4, 5, 5, 6]
+        counts = [1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9]
         frames = [[n / spp] for spp, n in enumerate(counts, 3)]
         self.assertLess(max(check_history([1.], [.5], frames).values()), 1e-5)
         for i in range(len(frames)):
@@ -44,6 +44,17 @@ class GiControlTests(unittest.TestCase):
                 check_persistent(*pair, original)
         with self.assertRaises(ValueError):
             check_persistent(black, black, black)
+
+    def test_resize_requires_new_extent_and_fresh_capture(self):
+        black = [0.] * (72 * 64 * 3)
+        original = black.copy()
+        original[-1] = 1.
+        mean = [v / 2 for v in original]
+        self.assertEqual(check_persistent(black, mean, original, 72), 0)
+        with self.assertRaises(ValueError):
+            check_persistent(black, mean, original)
+        with self.assertRaises(ValueError):
+            check_persistent(mean, mean, original, 72)
 
     def test_zero_weight_image(self):
         image = [0.] * (64 * 64 * 3)

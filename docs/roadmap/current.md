@@ -32,9 +32,12 @@ Repeat its timings sequentially with the reuse candidates.
   synthetic positive weights and static-view history resets while progressive
   radiance continues. An off-axis camera pair checks reprojection and
   out-of-bounds rejection. Injected receiver changes check validity,
-  instance, primitive, depth and normal per pixel. Before measuring,
-  verify remaining invalidation cases under the
-  [transport contract](../design/RESTIR_GI.md).
+  instance, primitive, depth and normal per pixel. The probes check
+  expiry and recovery after stream interruptions, scene edits, changes
+  to sampling, windows and resolution, and bypass through BSDF sampling
+  or Reference. Next, connect accepted pixels to fresh proposal records
+  under the [transport contract](../design/RESTIR_GI.md). Check invalidation
+  between live reuse modes and release of disabled storage before timing.
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.
