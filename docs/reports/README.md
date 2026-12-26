@@ -6,6 +6,7 @@ to measure.
 
 | Document | Contents |
 | --- | --- |
+| [2026-12-26-v0.11.0-release-gate.md](2026-12-26-v0.11.0-release-gate.md) | Advanced Transport decisions, regression coverage and release checks. |
 | [2026-12-26-path-guiding.md](2026-12-26-path-guiding.md) | Path guiding feasibility, proposed estimator and cost comparison, and reasons to defer implementation. |
 | [2026-12-26-gi-comparison.md](2026-12-26-gi-comparison.md) | Static ReSTIR GI comparison at 128² and decision to stop the three reuse candidates. |
 | [2026-12-25-gi-control.md](2026-12-25-gi-control.md) | Wavefront no-reuse replay, contribution isolation and static quality gates. |
