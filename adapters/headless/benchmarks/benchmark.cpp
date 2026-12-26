@@ -2,6 +2,9 @@
 #include "benchmark.hpp"
 #include "common/reference.hpp"
 #include "common/workloads.hpp"
+#if defined(LOTUS_GI_CONTROL)
+#include "../../../backend/vulkan/gi_reuse.hpp"
+#endif
 
 #include <lotus/extraction.hpp>
 #include <lotus/vulkan_backend.hpp>
@@ -196,10 +199,32 @@ Result Measure(std::string_view id, const Options& options,
     settings.integrator = options.integrator;
     settings.light_sampling = options.light_sampling;
     settings.light_crossing = options.light_crossing;
+#if defined(LOTUS_GI_CONTROL)
+    const auto reuse = Lotus::vulkan_internal::gi::ProcessMode();
+    Lotus::TemporalFrameSettings temporal;
+    std::vector<double> surface, reprojection;
+    if (reuse)
+      Require(options.motion == Motion::Static && Wavefront(options) && Mis(options),
+          "GI reuse requires static Wavefront MIS");
+#endif
+    const auto render = [&](std::uint32_t index) {
+#if defined(LOTUS_GI_CONTROL)
+      if (reuse) {
+        // Each independent accumulation starts cold, including variance batches.
+        temporal.camera_cut = index == 0;
+        ++temporal.frame_index;
+        return renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings);
+      }
+#else
+      (void)index;
+#endif
+      return renderer->RenderScene(draw, target, 1, settings);
+    };
     settings.sample_index = WarmupSampleIndex(options);
     for (std::uint32_t i = 0; i < options.warmup; ++i)
-      Check(renderer->RenderScene(draw, target, 1, settings));
-    const auto before = renderer->UpdateScene({});
+      Check(render(i));
+    // A bare empty update drops the snapshot identity needed by temporal frames.
+    const auto before = renderer->UpdateScene(extraction.Update(snapshot));
     Check(before);
     std::vector<double> gpu, wall;
     // The blocking RenderScene's host phases per frame, in FrameHostTimings order.
@@ -262,9 +287,19 @@ Result Measure(std::string_view id, const Options& options,
         previous = evidence;
       }
       start = Clock::now();
-      frame = renderer->RenderScene(draw, target, 1, settings);
+      frame = render(i);
       wall.push_back(Milliseconds(start));
       Check(frame);
+#if defined(LOTUS_GI_CONTROL)
+      if (reuse) {
+        const auto& t = frame.temporal;
+        Require(t.available && t.history_available == (i != 0) && t.timestamp_available &&
+            frame.primary_ray_timestamp_available, "invalid GI history or missing GPU timestamps");
+        surface.push_back(t.primary_surface_gpu_ms);
+        reprojection.push_back(t.reprojection_gpu_ms);
+        frame.primary_ray_gpu_ms += surface.back() + reprojection.back();
+      }
+#endif
       const auto& phases = frame.host_timings;
       const std::array<double, 6> split{phases.prepare_ms, phases.record_ms,
           phases.submit_ms, phases.wait_ms, phases.readback_ms, phases.results_ms};
@@ -308,7 +343,16 @@ Result Measure(std::string_view id, const Options& options,
     std::vector<double> sum(pixels * 3), squares(pixels * 3);
     for (std::uint32_t batch = 0; !moving && batch < kVarianceBatches; ++batch) {
       settings.sample_index = kVarianceSampleIndex + batch * kVarianceBatch;
-      const auto accumulated = renderer->RenderScene(draw, target, kVarianceBatch, settings);
+      const auto accumulated = [&] {
+#if defined(LOTUS_GI_CONTROL)
+        if (reuse) {
+          for (std::uint32_t i = 0; i + 1 < kVarianceBatch; ++i)
+            Check(render(i));
+          return render(kVarianceBatch - 1);
+        }
+#endif
+        return renderer->RenderScene(draw, target, kVarianceBatch, settings);
+      }();
       Require(accumulated.status == FrameStatus::Pass, accumulated.detail);
       Require(accumulated.validation_message_count == 0, accumulated.validation_detail);
       Require(accumulated.samples_per_pixel == kVarianceBatch &&
@@ -445,6 +489,13 @@ Result Measure(std::string_view id, const Options& options,
         << ",\"environment_sampled\":" << (initial.stats.environment_sampled ? "true" : "false")
         << "},\"gpu_frame_ms\":";
     Series(out, gpu);
+#if defined(LOTUS_GI_CONTROL)
+    if (reuse) {
+      out << ",\"gi_reuse\":" << Quote(std::getenv("LOTUS_GI_CONTROL"));
+      out << ",\"gi_surface_gpu_ms\":"; Series(out, surface);
+      out << ",\"gi_reprojection_gpu_ms\":"; Series(out, reprojection);
+    }
+#endif
     out << ",\"per_sample_variance\":";
     if (moving) out << "null"; else out << variance;
     out << ",\"variance_gpu_ms\":";
@@ -667,8 +718,8 @@ int BenchmarkMain(int argc, char** argv) {
         << ",\"unchanged_batches\":16,\"unchanged_iterations\":1000,"
            "\"fresh_renderer_per_scene\":true,\"update_measurements_per_kind\":1},"
            "\"metric_notes\":{"
-           "\"gpu_frame_ms\":\"One sample pass, including clears, excluding readback; one call per sample.\","
-           "\"render_wall_ms\":\"Blocking RenderScene, including submit, fence wait, readback and product copies.\","
+           "\"gpu_frame_ms\":\"One sample pass including clears and any GI surface and reprojection passes, excluding readback.\","
+           "\"render_wall_ms\":\"Blocking render call, including submit, fence wait, readback and product copies.\","
            "\"render_host_ms\":\"The same calls' host phases: target/descriptor preparation and constant writes, command recording, "
            "fence reset and queue submission, fence wait, readback invalidation and product copies, and results/evidence assembly. "
            "Their sum excludes RenderScene's argument checks; enabled validation layers add to the phases they intercept.\","

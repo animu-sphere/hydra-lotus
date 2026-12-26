@@ -40,6 +40,8 @@ Repeat its timings sequentially with the reuse candidates.
   renderer checks all six transitions among temporal, spatial and combined
   reuse. Allocation checks cover spatial-only storage, explicit disable,
   sampling bypass and re-enabling with empty history.
+  The [static headless checks](../design/RESTIR_GI.md#static-headless-reuse-checks)
+  exercise cold starts and progressive reuse on both fixtures at 64².
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

@@ -16,6 +16,9 @@ target_link_libraries(lotus-headless PRIVATE
   Lotus::Vulkan
   Lotus::Warnings)
 target_compile_features(lotus-headless PRIVATE cxx_std_20)
+if(LOTUS_GI_CONTROL)
+  target_compile_definitions(lotus-headless PRIVATE LOTUS_GI_CONTROL=1)
+endif()
 target_compile_definitions(lotus-headless PRIVATE
   LOTUS_BENCHMARK_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
   LOTUS_BENCHMARK_CONFIG="$<CONFIG>"
