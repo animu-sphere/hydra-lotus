@@ -19,23 +19,48 @@ def error(actual, expected):
 
 
 def split(root, executable, scene):
-    def render(mode):
+    def render(mode, frames=1):
         path = root / scene / mode
+        if frames != 1:
+            path = path / str(frames)
         path.mkdir(parents=True)
         report = path / "frame.json"
         subprocess.run([executable, "--benchmark", report, "--benchmark-label", mode,
                         "--benchmark-workload", scene, "--benchmark-integrator", "wavefront",
                         "--benchmark-light-sampling", "mis", "--benchmark-size", "64",
-                        "--benchmark-frames", "1", "--benchmark-warmup", "8",
+                        "--benchmark-frames", str(frames), "--benchmark-warmup", "8",
                         "--benchmark-sample-index", "65536"], check=True,
                        env=dict(os.environ, LOTUS_GI_CONTROL=mode))
         controls.baseline.check_report(report, "headless", scene, "wavefront",
-                                       dict(size=64, frames=1, warmup=8, sample_index=65536))
-        shape, image = read_pfm(path / controls.load(report)["scenes"][0]["measurements"]["image"])
+                                       dict(size=64, frames=frames, warmup=8, sample_index=65536))
+        measured = controls.load(report)["scenes"][0]["measurements"]
+        if mode.endswith("-reuse"):
+            require(measured.get("gi_reuse") == mode, "missing GI reuse pipeline")
+            for key in ("gi_surface_gpu_ms", "gi_reprojection_gpu_ms"):
+                values = measured[key]["raw"]
+                require(len(values) == frames and all(v > 0 for v in values),
+                        "missing GI metadata timestamps")
+        shape, image = read_pfm(path / measured["image"])
         require(shape == (64, 64), "unexpected image size")
         return image
 
-    return check_split(scene, render)
+    errors = check_split(scene, render)
+    path = root / scene / "replay"
+    measured = controls.load(path / "frame.json")["scenes"][0]["measurements"]
+    check_static_reuse(render, read_pfm(path / measured["image"])[1])
+    return errors
+
+
+def check_static_reuse(render, local):
+    temporal, spatial, combined = modes = ("temporal-reuse", "spatial-reuse", "combined-reuse")
+    require(error(render(temporal), local) <= 1e-5, "warmup leaked into temporal reuse")
+    neighbour = render(spatial)
+    require(error(neighbour, local) > 1e-5 and render(combined) == neighbour,
+            "unexpected cold spatial reuse")
+    images = [render(mode, 4) for mode in ("replay", *modes)]
+    for i, image in enumerate(images):
+        require(all(error(image, other) > 1e-5 for other in images[:i]),
+                "indistinguishable progressive GI modes")
 
 
 def check_split(scene, render):

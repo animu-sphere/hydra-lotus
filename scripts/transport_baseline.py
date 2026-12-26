@@ -34,19 +34,23 @@ def directory(root, scene, mode, start, spp):
 def capture(root, executable, label, *, campaign=None):
     root.mkdir(parents=True)
     for scene, mode, start, spp, runs in (cells() if campaign is None else campaign):
-        path = directory(root, scene, mode, start, spp)
-        path.parent.mkdir(exist_ok=True)
-        manifest = baseline.load_manifest(Path("validation/performance-workloads.json"))
-        manifest["settings"].update(frames=spp, runs=runs, warmup=8, size=128)
-        manifest["workloads"] = [scene]
-        source = path.with_suffix(".json")
-        source.write_text(json.dumps(manifest), encoding="utf-8")
-        code = baseline.main(["--manifest", str(source), "--output", str(path),
-                              "--headless", str(executable), "--label", label,
-                              "--integrator", mode, "--sample-index", str(start),
-                              "--clocks", "unlocked", "--gpu-telemetry", "nvidia-smi"])
-        if code:
-            raise SystemExit(code)
+        capture_cell(root, executable, label, scene, mode, start, spp, runs)
+
+
+def capture_cell(root, executable, label, scene, mode, start, spp, runs):
+    path = directory(root, scene, mode, start, spp)
+    path.parent.mkdir(exist_ok=True)
+    manifest = baseline.load_manifest(Path("validation/performance-workloads.json"))
+    manifest["settings"].update(frames=spp, runs=runs, warmup=8, size=128)
+    manifest["workloads"] = [scene]
+    source = path.with_suffix(".json")
+    source.write_text(json.dumps(manifest), encoding="utf-8")
+    code = baseline.main(["--manifest", str(source), "--output", str(path),
+                          "--headless", str(executable), "--label", label,
+                          "--integrator", mode, "--sample-index", str(start),
+                          "--clocks", "unlocked", "--gpu-telemetry", "nvidia-smi"])
+    if code:
+        raise SystemExit(code)
 
 
 def metrics(images, target, size=128):
@@ -72,18 +76,23 @@ def load(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def target_time(curve, threshold):
+def checkpoint(curve, threshold):
     """First checkpoint of the final consecutive stretch below the threshold."""
     hit = None
     for point in curve:
         if point["mse"] > threshold:
             hit = None
         elif hit is None:
-            hit = point["gpu_total_ms"]
+            hit = point
     return hit
 
 
-def measure(path, scene, mode, start, spp, runs, identity):
+def target_time(curve, threshold):
+    hit = checkpoint(curve, threshold)
+    return hit["gpu_total_ms"] if hit else None
+
+
+def measure(path, scene, mode, start, spp, runs, identity, *, reuse=None):
     run = load(path / "run.json")
     require(run["status"] == "pass" and len(run["runs"]) == runs, "incomplete capture")
     attempts = []
@@ -99,6 +108,7 @@ def measure(path, scene, mode, start, spp, runs, identity):
         require(proc["max_bounces"] == 64 and proc["samples_per_frame"] == 1
                 and proc["light_grid"] is None, "transport settings changed")
         m = data["scenes"][0]["measurements"]
+        require(m.get("gi_reuse") == reuse, "unexpected GI reuse mode")
         gpu = load(path / entry["gpu_telemetry"]["report"])
         require(gpu["status"] == "available" and len(gpu["devices"]) == 1,
                 "expected telemetry from one device")
@@ -113,6 +123,9 @@ def measure(path, scene, mode, start, spp, runs, identity):
                    "clock_mhz": median(clocks) if clocks else None,
                    "device_mib_max": device["ranges"]["device_memory_used_mib"]["max"],
                    "pool_bytes": m["scene_pool_reserved_bytes"]}
+        if reuse:
+            for key in ("gi_surface", "gi_reprojection"):
+                attempt[key + "_ms"] = total_ms(m[key + "_gpu_ms"], spp) / spp
         if mode == "wavefront":
             for key in ("camera", "intersect", "shade", "tail"):
                 values = m["wavefront"][key + "_gpu_ms"]["raw"]

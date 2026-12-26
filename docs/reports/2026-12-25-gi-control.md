@@ -35,6 +35,16 @@ from the ordinary image was below 1.50e-8.
 
 ### GI-02 follow-up
 
+On 2026-12-26 the [static headless checks](../design/RESTIR_GI.md#static-headless-reuse-checks)
+ran on an RTX A5000 with Windows x64 Release. After eight warmups, the
+first Temporal sample differed from replay by at most 1.28e-7 on Cornell
+and 1.79e-7 on many lights, using the scaled channel error above.
+Combined matched Spatial exactly on both first samples. After four
+progressive samples, all six pairs among replay and the three reuse
+modes differed on each fixture. Each measured reuse frame reported
+surface and reprojection timestamps. These 64² checks establish mode
+selection and cold starts only. The 128² timing comparison remains open.
+
 The [GPU reservoir checks](../design/RESTIR_GI.md#gpu-reservoir-checks)
 used the same 64² single-sample settings on Windows x64 Release. The
 maximum scaled error of three times the dark-source result against the

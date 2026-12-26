@@ -6,8 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <optional>
 #include <stdexcept>
+#include <string_view>
 
 namespace Lotus {
 class OffscreenRenderer;
@@ -44,6 +46,15 @@ inline void Merge(Reservoir& destination, const Reservoir& source, Rgb replay, f
 enum class Mode { Spatial,
   Temporal,
   Combined };
+
+inline std::optional<Mode> ProcessMode() {
+  const char* value = std::getenv("LOTUS_GI_CONTROL");
+  const std::string_view name = value ? value : "";
+  if (name == "temporal-reuse") return Mode::Temporal;
+  if (name == "spatial-reuse") return Mode::Spatial;
+  if (name == "combined-reuse") return Mode::Combined;
+  return std::nullopt;
+}
 
 // Private opt-in renderer control. The public renderer ABI stays unchanged.
 // A disengaged mode disables reuse and releases all source storage.

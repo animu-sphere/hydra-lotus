@@ -3,10 +3,25 @@ import unittest
 from unittest.mock import patch
 
 from gi_control import (check_history, check_modes, check_motion, check_persistent, check_release,
-                        check_reuse, check_split, check_zero, error)
+                        check_reuse, check_split, check_static_reuse, check_zero, error)
 
 
 class GiControlTests(unittest.TestCase):
+    def test_static_reuse(self):
+        images = {("temporal-reuse", 1): [1.], ("spatial-reuse", 1): [2.],
+                  ("combined-reuse", 1): [2.], ("replay", 4): [3.],
+                  ("temporal-reuse", 4): [4.], ("spatial-reuse", 4): [5.],
+                  ("combined-reuse", 4): [6.]}
+
+        def render(mode, frames=1):
+            return images[mode, frames]
+
+        check_static_reuse(render, [1.])
+        for key in images:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                with patch.dict(images, {key: [4.] if key != ("temporal-reuse", 4) else [3.]}):
+                    check_static_reuse(render, [1.])
+
     def test_disabled_and_restored_sources(self):
         images = {"control": [1.], "first": [2.], "reuse": [3.], "reverse": [4.],
                   "disabled": [1.], "enabled": [2.], "enabled-warm": [3.],

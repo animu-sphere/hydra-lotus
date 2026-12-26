@@ -3427,7 +3427,7 @@ private:
       if (std::strcmp(mode, "retain-replay") == 0) return 10;
       if (std::strcmp(mode, "replace-replay") == 0) return 11;
       if (std::strcmp(mode, "reproject") == 0) return kReproject;
-      if (std::strcmp(mode, "temporal-reuse") == 0) return kTemporalReuse;
+      if (vulkan_internal::gi::ProcessMode()) return kTemporalReuse;
       return 0;
     }();
     return gi_control;
@@ -4146,7 +4146,7 @@ private:
   std::uint32_t gi_write_ = 0;
   std::uint32_t gi_stream_start_ = 0;
   bool gi_active_ = false;
-  std::optional<vulkan_internal::gi::Mode> gi_mode_ = vulkan_internal::gi::Mode::Temporal;
+  std::optional<vulkan_internal::gi::Mode> gi_mode_ = vulkan_internal::gi::ProcessMode();
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;

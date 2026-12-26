@@ -306,3 +306,26 @@ Spatial held one allocation of 262,144 bytes. Both explicit disable and
 BSDF bypass returned the group to zero bytes. This checks the lifetime
 of the proposal buffers only. Measure full renderer residency separately
 at the campaign resolutions.
+
+### Static headless reuse checks
+
+With `LOTUS_GI_CONTROL=ON` at build time, set the process variable
+`LOTUS_GI_CONTROL` to `temporal-reuse`, `spatial-reuse` or `combined-reuse`
+for a static Wavefront MIS benchmark. The headless adapter submits one
+metadata-only temporal frame per sample. Raw colour accumulates progressively.
+The first measured frame and each independent variance batch start with
+a camera cut so that warmup proposals cannot enter the measured sequence.
+
+The measurements identify the mode in `gi_reuse`. The `gpu_frame_ms` series
+includes the sample pass and the two metadata passes, also reported as
+`gi_surface_gpu_ms` and `gi_reprojection_gpu_ms`. Count these once. Spatial
+uses the same metadata path even though it reads only fresh proposals.
+The Wavefront kernel breakdown covers the sample pass alone.
+
+[gi_control.py](../../scripts/gi_control.py) checks both fixed fixtures at
+64² with eight warmups and sample start 65536. At one sample, compare
+Temporal with replay at the 1e-5 gate and Combined with Spatial exactly.
+At four samples require pairwise differences above 1e-5 among all four
+images to detect a bypassed mode. These are dispatch and history checks.
+Use the [fixed protocol](../reports/2026-12-25-transport-baseline.md)
+for quality and timing decisions.
