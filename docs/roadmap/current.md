@@ -25,11 +25,8 @@ lights. The conditional motion and high-resolution memory studies have
 no surviving candidate. Carry the Cornell clock limitation and the
 unverified memory limit into the release review.
 
-- [ ] **LOTUS-GUIDING-01 — Assess path guiding feasibility (P2).**
-  Identify difficult indirect-lighting cases and outline sampling, PDF/MIS
-  handling and a comparison that includes training warmup, updates and guide
-  memory.
 - [ ] **LOTUS-TRANSPORT-03 — Decide and review the release (P0).**
+  Include the [path guiding assessment](../reports/2026-12-26-path-guiding.md).
   Apply the decision criteria below. Report quality, performance, memory,
   limitations and the decision for each experiment. Explain skipped and
   stopped work. Complete regression checks, update the roadmap, changelog,
