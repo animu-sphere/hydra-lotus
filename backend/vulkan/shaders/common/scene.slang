@@ -214,6 +214,14 @@ public static const uint kDistantLight = 3;
 public static const uint kParallelLight = 4;
 
 // Mirrors PathConstants in vulkan_backend.cpp.
+#ifdef LOTUS_GI_CONTROL
+public struct GiRecord {
+  public uint4 receiver;
+  public float4 geometry;
+  public float4 bsdf;
+  public float4 light;
+};
+#endif
 public struct PathConstants {
   public float4 environment;
   // What a camera sample that misses the scene contributes to its pixel:
@@ -274,6 +282,13 @@ public struct PathConstants {
   public TextureInputRecord* material_bindings;
   // The composed closures' directional albedo tables (albedo.slang).
   public float* albedo_tables;
+#ifdef LOTUS_GI_CONTROL
+  public float4x4 gi_previous_clip;
+  public float4x4 gi_source_view;
+  public float4x4 gi_current_view;
+  public GiRecord* gi_write;
+  public uint64_t gi_read;
+#endif
 };
 public static const uint kBsdfSampling = 0;
 public static const uint kMisLightSampling = 1;

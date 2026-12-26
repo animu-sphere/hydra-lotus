@@ -6,7 +6,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
+
+namespace Lotus {
+class OffscreenRenderer;
+}
 
 namespace Lotus::vulkan_internal::gi {
 
@@ -39,6 +44,10 @@ inline void Merge(Reservoir& destination, const Reservoir& source, Rgb replay, f
 enum class Mode { Spatial,
   Temporal,
   Combined };
+
+// Private opt-in renderer control. The public renderer ABI stays unchanged.
+// A disengaged mode disables reuse and releases all source storage.
+void SetMode(OffscreenRenderer& renderer, std::optional<Mode> mode);
 
 struct HistoryKey {
   std::uint64_t scene_generation;

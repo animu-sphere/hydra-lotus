@@ -168,6 +168,23 @@ The boundary probe also runs `zero-replay`, forcing all destination targets
 to zero and requiring exact black. The general benchmark rejects black
 images. Invalid reservoir updates emit a bright diagnostic value.
 
+Two deterministic probes use the same source targets but make the last
+slot compete with the middle one. For the original unshadowed maximum
+channel magnitude t, the destination targets are (0, t, 3t). The last
+slot shares the original shadow segment and returns three times the
+original contribution in GBR order. For t > 0 its replacement probability
+is 3/4. The shader checks the selected slot and the script checks the
+image against the isolated term at the same 1e-5 tolerance.
+
+| Mode | Last draw | Selected slot (zero-based) | Normalization | Expected RGB |
+| --- | --- | --- | --- | --- |
+| `retain-replay` | 0.76 | 1 | 4/3 | 4/3 × original RGB |
+| `replace-replay` | 0.74 | 2 | 4/9 | 4/3 × original GBR |
+
+Both modes require black for t = 0. These synthetic candidates check
+selection and normalization only. They share a path and do not measure
+the distribution of independent proposals.
+
 The boundary probe also runs `persistent-replay` across two calls to
 `RenderScene` without an intervening scene upload. This mode adds three
 16-byte sections per pixel to the Wavefront path buffer. On the first
@@ -185,12 +202,107 @@ after the submission fence signals. Discard it when the path buffer is
 destroyed or the temporal stream loses its previous frame. The probe
 assumes identical coverage and only reads eligible slots.
 
-After the first pair, `--history` makes nine metadata-only temporal calls
-with progressive radiance still accumulating. Entry, a camera cut, a
-history key change and a frame gap each require a black capture followed
-by replay. A further uninterrupted replay before the cut checks that a
+The `--pairs` sequence repeats the black capture and replay comparison
+after restoring opaque coverage, removing geometry, editing a material,
+changing light intensity, translating the camera and changing bounce
+count. Switch to BSDF sampling and back to MIS, then to Reference and
+back to Wavefront. Require agreement between the two bypass images in
+each disabled mode and fresh captures on return. Change the data window,
+display window and target width (64 to 72) separately. Match each replay
+to the original term rendered with that edit at the expected extent.
+
+After the first pair, `--history` makes 15 calls while progressive
+radiance continues. Temporal entry, a camera cut, a history key change,
+a frame gap, a light crossing method change, an ordinary submission and
+temporal re-entry each require a black capture followed by replay.
+Keep the temporal indices consecutive across the two ordinary calls
+and check the explicit reset reason on return.
+A further uninterrupted replay before the cut checks that a
 valid source survives more than one read. Recover each contribution from
 successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
 black or the original term at the same 1e-5 threshold. Camera motion still
-forces a fresh capture. Reprojection, per-pixel rejection and competing
-positive weights still need GPU checks before measuring reuse.
+forces a fresh capture in this same-pixel mode.
+
+The separate `reproject` probe runs `--motion` with centred camera rays.
+It initializes a 16-byte slot and identity record per pixel, including
+misses. Eligible receivers also write a 16-byte geometric normal and
+source-view depth. The second temporal submission transforms eligible
+hits by the previous
+Vulkan world-to-clip matrix and inverts the unchanged viewport mapping.
+Check clip and data bounds before loading the source. The diagnostic
+image returns the stored one-based coordinates and receiver status, or (0, 0, 2)
+outside. The previous off-axis projection shifts every point by (+12, +8)
+pixels at 64×64. Both projections include the same quarter-pixel offset
+to keep rays off shared triangle edges. The lookup consumes the capture.
+
+Check every reported address and status. Source columns modulo eight
+select an unmodified record, invalid flag, changed instance, changed
+primitive, +1.1% depth, normal cosine 0.94, −0.9% depth or normal
+cosine 0.96 respectively. Expect statuses (1, 3, 4, 5, 6, 7, 1, 1).
+Require all eight cases and outside coverage. Compare against expected
+depth in the previous view with 1% relative tolerance and require a
+normal dot product of at least 0.95.
+
+The third frame must capture again because the lookup consumed the
+source. Interrupt that capture with an ordinary call and verify that
+the temporal stream resumes without previous metadata. Both the
+interruption and resumed capture must be black. The next lookup must
+reproduce the first diagnostic image exactly.
+
+### Wavefront proposal reuse
+
+With `LOTUS_GI_CONTROL=temporal-reuse`, a one-sample temporal Wavefront
+call with MIS and deterministic coverage can reuse actual proposals.
+The camera kernel clears validity even on misses and writes eligible
+fresh hits before the existing camera-to-shade barrier. Each 64-byte
+record stores slot, instance, primitive, validity, geometric normal,
+linear depth, seven uniform draws and W = 1. K = 1 is implicit. The
+two device buffers alternate only after the submission fence signals.
+The host owns the frame and scene identity for each complete image.
+
+Shade uses the ordinary jittered ray. It reprojects the current hit,
+checks the previous receiver and replays accepted coordinates at the
+current closure. The local candidate always participates, including
+when it misses. Stream the unshadowed maximum absolute RGB channel
+with unit proposal density and a separate selection RNG. Trace only
+the winning shadow segment for the GI estimate. Keep the ordinary
+continuation and residual unchanged. No merged result enters history.
+
+The `--reuse` check alternates the two off-axis cameras with progressive
+colour restarting on every move. Compare a cut with ordinary Wavefront
+at the 1e-5 gate. Require visible changes in both directions, no changes
+outside the previous image and exact replay after restarting the pair.
+This exercises record exchange and recovery, without claiming convergence
+or a timing improvement.
+
+The same renderer can select Temporal, Spatial or Combined with the
+private [mode control](../../backend/vulkan/gi_reuse.hpp). Spatial reads
+one fresh right neighbour inside the data rectangle. Check its identity,
+depth and normal in the current view. Combined streams the local proposal,
+then the accepted spatial and temporal proposals, in that order. A mode
+change drops the previous source before the next read. Selecting the
+current mode again preserves it. Spatial never publishes temporal history.
+
+The probe visits all six directed mode changes without intervening cuts.
+A first Combined image must equal Spatial, and a first Temporal image
+must equal the local control. A second Combined frame must differ from
+both single modes. Check the rightmost column against the local control
+to catch row wrapping.
+
+The `gi.sources` residency group counts the dedicated Vulkan device
+allocations including alignment. Temporal and Combined hold two records
+per pixel. Spatial keeps only the fresh image and releases the second
+buffer on entry. Passing `std::nullopt` to `SetMode` frees both buffers
+immediately. An ineligible render also drops them. Re-enabling allocates
+on the first eligible frame and starts with no readable history.
+
+The probe queries residency before and after each transition, including
+disable without drawing and bypass through BSDF sampling. Require zero
+allocations and zero bytes while disabled. Compare the next two images
+after each restart with the cold and warm controls.
+
+In the 64×64 boundary run, the two allocations totalled 524,288 bytes.
+Spatial held one allocation of 262,144 bytes. Both explicit disable and
+BSDF bypass returned the group to zero bytes. This checks the lifetime
+of the proposal buffers only. Measure full renderer residency separately
+at the campaign resolutions.

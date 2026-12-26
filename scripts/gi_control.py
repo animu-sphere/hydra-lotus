@@ -47,9 +47,16 @@ def check_split(scene, render):
     combined = render("replay")
     dark = render("dark-replay")
     require(any(original) and any(residual), "empty lighting component")
+    require(len(original) % 3 == 0, "incomplete RGB pixel")
+    # Destination targets (0, t, 3t) give scales 4/3 and 4/9.
+    # The third candidate carries three times the original in GBR order.
+    retained = [4 * a / 3 for a in original]
+    replaced = [retained[i + c] for i in range(0, len(retained), 3) for c in (1, 2, 0)]
     errors = dict(term=error(replay, original),
                   stored_replay=error(stored, original),
                   dark_replay=error([3 * a for a in dark], original),
+                  retain_replay=error(render("retain-replay"), retained),
+                  replace_replay=error(render("replace-replay"), replaced),
                   residual=error(residual, [a - b for a, b in zip(full, original)]),
                   sum=error(combined, full),
                   split=error([a + b for a, b in zip(residual, replay)], full))
@@ -62,8 +69,8 @@ def check_zero(image):
     require(len(image) == 64 * 64 * 3 and not any(image), "zero-weight replay was not black")
 
 
-def check_persistent(first, mean, original):
-    require(len(first) == len(mean) == len(original) == 64 * 64 * 3 and not any(first),
+def check_persistent(first, mean, original, width=64):
+    require(len(first) == len(mean) == len(original) == width * 64 * 3 and not any(first),
             "persistent capture must start black")
     require(any(original), "empty persistent control")
     # The second readback is the mean of a black capture and the replay.
@@ -72,21 +79,118 @@ def check_persistent(first, mean, original):
     return delta
 
 
+HISTORY_EVENTS = ("entry", "replay", "continuous", "cut", "after_cut",
+                  "key", "after_key", "gap", "after_gap", "crossing", "after_crossing",
+                  "ordinary", "after_ordinary", "return", "after_return")
+
+
 def check_history(original, mean, frames):
     # Two progressive samples precede the temporal calls. Recover the new
     # contribution from consecutive means so a stale replay cannot hide.
-    events = ("entry", "replay", "continuous", "cut", "after_cut",
-              "key", "after_key", "gap", "after_gap")
-    require(len(frames) == len(events) and any(original), "incomplete GI history check")
+    require(len(frames) == len(HISTORY_EVENTS) and any(original), "incomplete GI history check")
     black = [0.] * len(original)
     errors = {}
-    for count, (event, frame) in enumerate(zip(events, frames), 3):
+    for count, (event, frame) in enumerate(zip(HISTORY_EVENTS, frames), 3):
         require(len(frame) == len(mean) == len(original), "inconsistent GI frame sizes")
         sample = [count * a - (count - 1) * b for a, b in zip(frame, mean)]
-        expected = black if event in ("entry", "cut", "key", "gap") else original
+        expected = black if event in ("entry", "cut", "key", "gap", "crossing",
+                                      "ordinary", "return") else original
         errors[event] = error(sample, expected)
         require(errors[event] <= 1e-5, f"GI history failed at {event}")
         mean = frame
+    return errors
+
+
+def check_motion(image):
+    require(len(image) == 64 * 64 * 3, "invalid motion image")
+    stripes = [0] * 8
+    outside = 0
+    for index in range(64 * 64):
+        rgb = image[3 * index:3 * index + 3]
+        if not any(rgb):  # No eligible primary receiver.
+            continue
+        row, column = divmod(index, 64)
+        x, y = column + 12, 63 - row + 8  # PFM rows run bottom to top.
+        if x >= 64 or y >= 64:
+            require(rgb == [0, 0, 2], f"outside lookup at {index}")
+            outside += 1
+        else:
+            stripe = x % 8
+            status = (1, 3, 4, 5, 6, 7, 1, 1)[stripe]
+            require(rgb == [x + 1, y + 1, status], f"wrong previous pixel or status at {index}: {rgb}")
+            stripes[stripe] += 1
+    require(all(stripes) and outside, "missing motion coverage")
+    return dict(accepted=stripes[0] + sum(stripes[6:]), outside=outside,
+                invalid=stripes[1], instance=stripes[2], primitive=stripes[3],
+                depth=stripes[4], normal=stripes[5])
+
+
+def check_reuse(load):
+    control, first = load("control"), load("first")
+    require(any(control) and any(first), "empty GI control")
+    require(error(load("cut"), control) <= 1e-5 and error(load("restart"), first) <= 1e-5,
+            "GI capture after a cut retained history")
+    forward = load("reuse")
+    require(forward == load("again"), "GI source recovery was not deterministic")
+
+    def compare(fresh, reused, dx, dy):
+        require(len(fresh) == len(reused) == 64 * 64 * 3, "wrong GI reuse size")
+        changed = 0
+        for i in range(64 * 64):
+            row, x = divmod(i, 64)
+            start = 3 * i
+            rgb = reused[start:start + 3]
+            require(max(map(abs, rgb)) < 65536, "invalid GI reservoir")
+            if error(rgb, fresh[start:start + 3]) > 1e-5:
+                require(0 <= x + dx < 64 and 0 <= 63 - row + dy < 64,
+                        "GI reuse outside the previous view")
+                changed += 1
+        require(changed, "no visible GI reuse")
+        return changed
+
+    return dict(forward=compare(control, forward, 12, 8), reverse=compare(first, load("reverse"), -12, -8))
+
+
+def check_modes(load):
+    # A cold combined frame has only the spatial candidates. A cold
+    # temporal frame has only the local proposal. Check both directions.
+    for event, baseline in (("combined-cold", "spatial-old"), ("combined-return", "spatial-old"),
+                            ("temporal-cold", "first"), ("temporal-return", "first"),
+                            ("temporal", "reuse"), ("spatial-return", "spatial")):
+        require(load(event) == load(baseline), f"GI history mismatch at {event}")
+    control, spatial, combined = load("control"), load("spatial"), load("combined")
+    require(len(control) == len(spatial) == len(combined) == 64 * 64 * 3, "wrong mode image size")
+    require(error(spatial, control) > 1e-5 and error(combined, spatial) > 1e-5 and
+            error(combined, load("reuse")) > 1e-5, "missing spatial or temporal contribution")
+    for row in range(64):
+        end = (row + 1) * 64 * 3
+        require(error(spatial[end - 3:end], control[end - 3:end]) <= 1e-5,
+                "right neighbour wrapped to the next row")
+    require(max(map(abs, spatial + combined)) < 65536, "invalid GI mode output")
+
+
+def check_release(load):
+    for event, baseline in (("disabled", "control"), ("enabled", "first"),
+                            ("enabled-warm", "reuse"), ("restored", "control"),
+                            ("restored-warm", "reverse")):
+        require(error(load(event), load(baseline)) <= 1e-5, f"GI release mismatch at {event}")
+
+
+def check_resets(root):
+    errors = {}
+    path = root / "persistent-replay"
+    for event in ("opaque", "geometry", "material", "lighting", "camera", "bounces",
+                  "mis", "wavefront", "data", "display", "resize"):
+        width = 72 if event == "resize" else 64
+        first = read_pfm(path / f"{event}.pfm")
+        mean = read_pfm(path / f"{event}-mean.pfm")
+        original = read_pfm(root / "original-term" / f"{event}.pfm")
+        require(first[0] == mean[0] == original[0] == (width, 64), f"wrong extent at {event}")
+        errors[event] = check_persistent(first[1], mean[1], original[1], width)
+    for event in ("bsdf", "reference"):
+        bypass = read_pfm(path / f"{event}.pfm")[1]
+        control = read_pfm(root / "original-term" / f"{event}.pfm")[1]
+        require(any(bypass) and error(bypass, control) <= 1e-5, f"failed GI bypass at {event}")
     return errors
 
 
@@ -107,6 +211,7 @@ def boundaries(root, executable, shaders):
     # The general benchmark rejects black images. Use the raw boundary probe.
     check_zero(render("zero-replay"))
     render("persistent-replay")
+    errors["resets"] = check_resets(root)
     path = root / "persistent-replay"
     for key, first, mean in (("persistent", "mixed.pfm", "mean.pfm"),
                              ("restart", "restart.pfm", "restart-mean.pfm")):
@@ -119,8 +224,28 @@ def boundaries(root, executable, shaders):
                    env=dict(os.environ, LOTUS_GI_CONTROL="persistent-replay"))
     history = check_history(read_pfm(root / "original-term" / "mixed.pfm")[1],
                             read_pfm(path / "mean.pfm")[1],
-                            [read_pfm(path / f"history-{i}.pfm")[1] for i in range(9)])
+                            [read_pfm(path / f"history-{i}.pfm")[1] for i in range(len(HISTORY_EVENTS))])
     errors.update({f"history_{key}": value for key, value in history.items()})
+    path = root / "motion"
+    path.mkdir()
+    subprocess.run([executable, shaders, path, "--motion"], check=True,
+                   env=dict(os.environ, LOTUS_GI_CONTROL="reproject"))
+    for event in ("capture", "expired", "interrupt", "resumed"):
+        check_zero(read_pfm(path / f"{event}.pfm")[1])
+    motion = read_pfm(path / "motion.pfm")[1]
+    errors["motion"] = check_motion(motion)
+    require(read_pfm(path / "recovered.pfm")[1] == motion, "GI reprojection did not recover")
+    path = root / "reuse"
+    path.mkdir()
+    subprocess.run([executable, shaders, path, "--reuse"], check=True,
+                   env=dict(os.environ, LOTUS_GI_CONTROL="temporal-reuse"))
+
+    def load_reuse(event):
+        return read_pfm(path / f"{event}.pfm")[1]
+
+    errors["reuse"] = check_reuse(load_reuse)
+    check_modes(load_reuse)
+    check_release(load_reuse)
     return errors
 
 

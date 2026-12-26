@@ -28,10 +28,18 @@ Repeat its timings sequentially with the reuse candidates.
   [opt-in test](../../validation/gi-reuse-test.cpp) cover K=1 selection,
   zero weights, receiver compatibility and forced history resets.
   The [GPU probes](../design/RESTIR_GI.md#gpu-reservoir-checks) cover
-  same-pixel storage, dark-to-bright replay, zero weights and static-view
-  history resets while progressive radiance continues. Before measuring,
-  verify reprojection, per-pixel rejection, remaining invalidation cases
-  and competing positive weights under the [transport contract](../design/RESTIR_GI.md).
+  same-pixel storage, dark-to-bright replay, zero weights, competing
+  synthetic positive weights and static-view history resets while progressive
+  radiance continues. An off-axis camera pair checks reprojection and
+  out-of-bounds rejection. Injected receiver changes check validity,
+  instance, primitive, depth and normal per pixel. The probes check
+  expiry and recovery after stream interruptions, scene edits, changes
+  to sampling, windows and resolution, and bypass through BSDF sampling
+  or Reference. [Proposal reuse](../design/RESTIR_GI.md#wavefront-proposal-reuse)
+  evaluates accepted temporal and right-neighbour proposals. The same
+  renderer checks all six transitions among temporal, spatial and combined
+  reuse. Allocation checks cover spatial-only storage, explicit disable,
+  sampling bypass and re-enabling with empty history.
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

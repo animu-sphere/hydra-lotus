@@ -18,6 +18,9 @@
 #include <vulkan/vulkan.h>
 
 #include "gpu_scene.hpp"
+#if defined(LOTUS_GI_CONTROL)
+#include "gi_reuse.hpp"
+#endif
 #include "presentation.hpp"
 #include "temporal_metadata.hpp"
 #include "vulkan_internal.hpp"
@@ -195,8 +198,20 @@ struct PathConstants {
   std::uint64_t material_bindings;
   // The composed closures' directional albedo tables.
   std::uint64_t albedo_tables;
+#if defined(LOTUS_GI_CONTROL)
+  Matrix4 gi_previous_clip;
+  Matrix4 gi_source_view;
+  Matrix4 gi_current_view;
+  VkDeviceAddress gi_write;
+  VkDeviceAddress gi_read;
+#endif
 };
-static_assert(sizeof(PathConstants) == 224 &&
+#if defined(LOTUS_GI_CONTROL)
+static_assert(offsetof(PathConstants, gi_previous_clip) == 224 && sizeof(PathConstants) == 432);
+#else
+static_assert(sizeof(PathConstants) == 224);
+#endif
+static_assert(
               offsetof(PathConstants, albedo_tables) == 216 &&
               offsetof(PathConstants, material_bindings) == 208 &&
               offsetof(PathConstants, restir_proposal) == 180 &&
@@ -438,8 +453,7 @@ struct AccumulationKey {
 };
 
 #if defined(LOTUS_GI_CONTROL)
-// The storage probe repeats an identical primary path. Until reprojection
-// is available, a camera change must force a new capture.
+// Only the two-frame reprojection probe permits a different camera.
 struct GiSourceKey {
   AccumulationKey view;
   LightCrossing crossing;
@@ -606,6 +620,13 @@ bool CreateDeviceBuffer(VkPhysicalDevice physical_device,
   VkMemoryAllocateInfo allocate{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
   allocate.allocationSize = requirements.size;
   allocate.memoryTypeIndex = memory_type;
+#if defined(LOTUS_GI_CONTROL)
+  VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+  if (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+    flags.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    allocate.pNext = &flags;
+  }
+#endif
   return VulkanOk(vkAllocateMemory(device, &allocate, nullptr, &memory),
              "vkAllocateMemory(device buffer)", detail) &&
          VulkanOk(vkBindBufferMemory(device, buffer, memory, 0),
@@ -735,6 +756,23 @@ struct Targets {
 
 class VulkanOffscreenRenderer final : public OffscreenRenderer {
 public:
+#if defined(LOTUS_GI_CONTROL)
+  void SetGiMode(std::optional<vulkan_internal::gi::Mode> mode) {
+    if (GiControl() != kTemporalReuse)
+      throw std::logic_error("GI mode changes require the temporal-reuse pipeline");
+    if (gi_mode_ != mode) {
+      gi_source_.reset();
+      gi_mode_ = mode;
+      // Render calls return after the fence. No record is in flight here.
+      if (!mode)
+        ReleaseGiRecords();
+      else if (*mode == vulkan_internal::gi::Mode::Spatial) {
+        gi_write_ = 0;
+        DestroyTemporalBuffer(gi_records_[1]);
+      }
+    }
+  }
+#endif
   ~VulkanOffscreenRenderer() override {
     if (device_ != VK_NULL_HANDLE) {
       vkDeviceWaitIdle(device_);
@@ -906,7 +944,7 @@ public:
         std::string continuation = ray_shaders.wavefront;
         bool gi_camera = false;
 #if defined(LOTUS_GI_CONTROL)
-        gi_camera = GiControl() == kStoredReplay;
+        gi_camera = GiControl() == kStoredReplay || GiControl() == kReproject || GiControl() == kTemporalReuse;
         if (GiControl() != 0) {
           const auto marker = continuation.rfind("{index}");
           if (marker == std::string::npos ||
@@ -1018,6 +1056,10 @@ public:
     }
     for (const auto& buffer : temporal_surfaces_)
       device_buffer("temporal.surfaces", buffer.buffer);
+#if defined(LOTUS_GI_CONTROL)
+    for (const auto& buffer : gi_records_)
+      device_buffer("gi.sources", buffer.buffer);
+#endif
     host_buffer("temporal.surfaces.readback", temporal_readback_.buffer, readback);
     device_buffer("temporal.validity", temporal_validity_.buffer);
     host_buffer("temporal.validity.readback", temporal_validity_readback_.buffer, readback);
@@ -1211,6 +1253,7 @@ public:
     std::uint32_t samples_to_add = 0;
 #if defined(LOTUS_GI_CONTROL)
     std::optional<GiSourceKey> source;
+    gi_active_ = false;
 #endif
     if (pass == FramePass::Radiance) {
       const AccumulationKey key{ray_constants_.world_to_clip, target.width,
@@ -1232,11 +1275,39 @@ public:
 #if defined(LOTUS_GI_CONTROL)
       if (GiControl() == kPersistentReplay && samples_to_add && GiEligible(settings))
         source = GiSourceKey{key, settings.light_crossing, rendering_temporal_};
+      if (GiControl() == kReproject && rendering_temporal_ && samples_to_add == 1 && GiEligible(settings)) {
+        source = GiSourceKey{key, settings.light_crossing, true};
+        source->view.world_to_clip = {};
+      }
+      if (GiControl() == kTemporalReuse && gi_mode_ && rendering_temporal_ && samples_to_add == 1 &&
+          frame_count == 1 && GiEligible(settings)) {
+        gi_active_ = true;
+        source = GiSourceKey{key, settings.light_crossing, true};
+        source->view.world_to_clip = {};
+        // A fresh temporal batch offsets the RNG but keeps the same stream.
+        source->view.sample_index = gi_stream_start_;
+        const bool spatial_only = gi_mode_ == vulkan_internal::gi::Mode::Spatial;
+        if (spatial_only)
+          source.reset();
+        for (unsigned i = 0; i < (spatial_only ? 1u : 2u); ++i) {
+          if (!EnsureTemporalBuffer(gi_records_[i], VkDeviceSize{target.width} * target.height * 64,
+                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
+                  false, detail)) {
+            ReleaseGiRecords();
+            return Evidence(FrameStatus::Fail, detail);
+          }
+        }
+      }
 #endif
     }
 #if defined(LOTUS_GI_CONTROL)
+    if (GiControl() == kTemporalReuse && !gi_active_)
+      ReleaseGiRecords();
     if (gi_source_ != source)
       gi_source_.reset();
+    // A lookup never publishes the old capture as a new frame.
+    if (GiControl() == kReproject && gi_source_)
+      source.reset();
 #endif
     // A path's last scattering event is at depth max_bounces. Without a
     // previous sample to go by, every bounce is a round.
@@ -1300,6 +1371,8 @@ public:
 #if defined(LOTUS_GI_CONTROL)
       // Only a completed submission can provide records to the next one.
       gi_source_ = source;
+      if (gi_active_ && gi_mode_ != vulkan_internal::gi::Mode::Spatial)
+        gi_write_ ^= 1U;
 #endif
       if (add_sample) {
         ++accumulated_samples_;
@@ -1994,6 +2067,16 @@ public:
       failure_ = detail;
       return Evidence(FrameStatus::Fail, detail);
     }
+#if defined(LOTUS_GI_CONTROL)
+    if (GiControl() == kReproject || GiControl() == kTemporalReuse) {
+      gi_stream_start_ = settings.sample_index;
+      gi_previous_clip_ = constants.previous_world_to_clip;
+      gi_current_view_ = constants.current_view;
+      gi_previous_view_ = constants.previous_view;
+      if (!frame.previous)
+        gi_source_.reset();
+    }
+#endif
     rendering_temporal_ = true;
     auto evidence = RenderScene(ExtractDrawSummary(snapshot), target, frame_count, batch_settings);
     rendering_temporal_ = false;
@@ -2490,6 +2573,32 @@ public:
 #if defined(LOTUS_GI_CONTROL)
     if (GiEligible(settings))
       constants.gi_control = GiControl();
+    if (constants.gi_control == kTemporalReuse) {
+      if (gi_active_) {
+        if (gi_mode_ == vulkan_internal::gi::Mode::Spatial)
+          constants.gi_control = kSpatialReuse;
+        if (gi_mode_ == vulkan_internal::gi::Mode::Combined)
+          constants.gi_control = kCombinedReuse;
+        constants.gi_previous_clip = gi_previous_clip_;
+        constants.gi_source_view = gi_previous_view_;
+        constants.gi_current_view = gi_current_view_;
+        VkBufferDeviceAddressInfo address{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+        address.buffer = gi_records_[gi_write_].buffer;
+        constants.gi_write = vkGetBufferDeviceAddress(device_, &address);
+        if (gi_source_) {
+          address.buffer = gi_records_[gi_write_ ^ 1U].buffer;
+          constants.gi_read = vkGetBufferDeviceAddress(device_, &address);
+        }
+      } else {
+        constants.gi_control = 0;
+      }
+    }
+    if (constants.gi_control == kReproject) {
+      constants.gi_previous_clip = gi_previous_clip_;
+      constants.gi_source_view = gi_source_ ? gi_previous_view_ : gi_current_view_;
+      if (!gi_source_)
+        constants.gi_control = kCaptureAddress;
+    }
     // Repeat the primary path so the probe can check the previous submission exactly.
     if (constants.gi_control == kPersistentReplay) {
       constants.sample_index = settings.sample_index;
@@ -2605,6 +2714,8 @@ public:
 #if defined(LOTUS_GI_CONTROL)
     if (GiControl() == kPersistentReplay)
       path_bytes += 3 * 16; // BSDF and W, light coordinates, primary hit.
+    if (GiControl() == kReproject)
+      path_bytes += 2 * 16; // Source slot, validity, identity and geometric normal/depth.
 #endif
     const VkDeviceSize state_bytes = kQueueStateWords * sizeof(std::uint32_t);
     if (CreateDeviceBuffer(physical_device_, device_, state_bytes,
@@ -2632,10 +2743,20 @@ public:
     return false;
   }
 
+#if defined(LOTUS_GI_CONTROL)
+  void ReleaseGiRecords() {
+    gi_source_.reset();
+    gi_active_ = false;
+    gi_write_ = 0;
+    for (auto& buffer : gi_records_)
+      DestroyTemporalBuffer(buffer);
+  }
+#endif
+
   void DestroyWavefront(Targets& t) {
 #if defined(LOTUS_GI_CONTROL)
     if (&t == &scene_targets_)
-      gi_source_.reset();
+      ReleaseGiRecords();
 #endif
     if (t.queue_mapped != nullptr)
       vkUnmapMemory(device_, t.queue_readback_memory);
@@ -3281,12 +3402,17 @@ private:
   static constexpr std::uint32_t kStoredReplay = 7;
   static constexpr std::uint32_t kPersistentReplay = 8;
   static constexpr std::uint32_t kCaptureSource = 9;
+  static constexpr std::uint32_t kReproject = 12;
+  static constexpr std::uint32_t kCaptureAddress = 13;
+  static constexpr std::uint32_t kTemporalReuse = 14;
+  static constexpr std::uint32_t kSpatialReuse = 15;
+  static constexpr std::uint32_t kCombinedReuse = 16;
   bool GiEligible(const PathTracingSettings& settings) const {
     return settings.integrator == Integrator::Wavefront && deterministic_coverage_ &&
            settings.light_sampling == LightSampling::Mis && settings.max_bounces > 1;
   }
   static std::uint32_t GiControl() {
-    // One mode per process. Never change ownership within an accumulation.
+    // The process selects the pipeline. A live renderer can switch reuse modes.
     static const auto gi_control = []() -> std::uint32_t {
       const char* mode = std::getenv("LOTUS_GI_CONTROL");
       if (!mode) return 0;
@@ -3298,6 +3424,10 @@ private:
       if (std::strcmp(mode, "zero-replay") == 0) return 6;
       if (std::strcmp(mode, "stored-replay") == 0) return kStoredReplay;
       if (std::strcmp(mode, "persistent-replay") == 0) return kPersistentReplay;
+      if (std::strcmp(mode, "retain-replay") == 0) return 10;
+      if (std::strcmp(mode, "replace-replay") == 0) return 11;
+      if (std::strcmp(mode, "reproject") == 0) return kReproject;
+      if (std::strcmp(mode, "temporal-reuse") == 0) return kTemporalReuse;
       return 0;
     }();
     return gi_control;
@@ -4009,6 +4139,14 @@ private:
 #if defined(LOTUS_GI_CONTROL)
   bool deterministic_coverage_ = false;
   std::optional<GiSourceKey> gi_source_;
+  Matrix4 gi_previous_clip_{};
+  Matrix4 gi_current_view_{};
+  Matrix4 gi_previous_view_{};
+  TemporalBuffer gi_records_[2]{};
+  std::uint32_t gi_write_ = 0;
+  std::uint32_t gi_stream_start_ = 0;
+  bool gi_active_ = false;
+  std::optional<vulkan_internal::gi::Mode> gi_mode_ = vulkan_internal::gi::Mode::Temporal;
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;
@@ -4109,6 +4247,12 @@ private:
 #endif
 
 } // namespace
+
+#if defined(LOTUS_GI_CONTROL)
+void vulkan_internal::gi::SetMode(OffscreenRenderer& renderer, std::optional<Mode> mode) {
+  dynamic_cast<VulkanOffscreenRenderer&>(renderer).SetGiMode(mode);
+}
+#endif
 
 std::unique_ptr<OffscreenRenderer> CreateOffscreenRenderer(
     const std::string& vertex_shader, const std::string& fragment_shader,
