@@ -47,9 +47,16 @@ def check_split(scene, render):
     combined = render("replay")
     dark = render("dark-replay")
     require(any(original) and any(residual), "empty lighting component")
+    require(len(original) % 3 == 0, "incomplete RGB pixel")
+    # Destination targets (0, t, 3t) give scales 4/3 and 4/9.
+    # The third candidate carries three times the original in GBR order.
+    retained = [4 * a / 3 for a in original]
+    replaced = [retained[i + c] for i in range(0, len(retained), 3) for c in (1, 2, 0)]
     errors = dict(term=error(replay, original),
                   stored_replay=error(stored, original),
                   dark_replay=error([3 * a for a in dark], original),
+                  retain_replay=error(render("retain-replay"), retained),
+                  replace_replay=error(render("replace-replay"), replaced),
                   residual=error(residual, [a - b for a, b in zip(full, original)]),
                   sum=error(combined, full),
                   split=error([a + b for a, b in zip(residual, replay)], full))

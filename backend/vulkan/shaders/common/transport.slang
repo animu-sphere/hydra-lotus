@@ -162,6 +162,8 @@ static const uint kZeroReplay = 6;
 static const uint kStoredReplay = 7;
 static const uint kPersistentReplay = 8;
 static const uint kCaptureSource = 9;
+static const uint kRetainReplay = 10;
+static const uint kReplaceReplay = 11;
 // Extra sections allocated only for the two-submission probe.
 static const uint kSourceBsdf = 6;
 static const uint kSourceLight = 7;
@@ -187,8 +189,13 @@ public void StoreGiProposal(uint slot, uint rng) {
   StoreSection(kThroughputSection, slot, asuint(light));
 }
 
+bool CompetingWeights() {
+  return path_constants.gi_control == kRetainReplay || path_constants.gi_control == kReplaceReplay;
+}
+
 bool ProbeReuse() {
-  return path_constants.gi_control == kDarkReplay || path_constants.gi_control == kZeroReplay;
+  return path_constants.gi_control == kDarkReplay || path_constants.gi_control == kZeroReplay ||
+      CompetingWeights();
 }
 
 bool TermOnly() {
@@ -198,26 +205,32 @@ bool TermOnly() {
       path_constants.gi_control == kCaptureSource || ProbeReuse();
 }
 
-// Match the CPU oracle's three-source case. Only slot 1 carries the
-// original coordinates. The other two replay to null at this receiver.
-bool ProbeNormalization(Spectrum unshadowed, out float scale) {
+// Slot 0 is null. Slot 1 uses the original replay. For competing weights
+// slot 2 triples and permutes its RGB, preserving the shadow segment.
+bool ProbeNormalization(Spectrum unshadowed, out float scale, out bool useThird) {
   scale = 0.0;
+  useThird = false;
   if (!IsFinite(unshadowed)) return false;
   const float3 rgb = abs(SpectrumToRgb(unshadowed));
   const float target = path_constants.gi_control == kZeroReplay ? 0.0 :
       max(rgb.x, max(rgb.y, rgb.z));
   Reservoir result = EmptyReservoir();
+  // Straddle the third slot's replacement probability of 3/4.
+  const bool replace = path_constants.gi_control == kReplaceReplay;
   for (uint slot = 0; slot < 3; ++slot) {
     Reservoir source = EmptyReservoir();
     bool selected;
     const float h = (slot == 1 ? 0.0 : 7.0) + 0.0001;
     if (!StreamReservoirCandidate(source, slot, h, 1.0, 0.0, selected)) return false;
+    const float weight = slot == 1 ? target : (slot == 2 && CompetingWeights() ? 3.0 * target : 0.0);
+    const float draw = slot == 2 && CompetingWeights() ? (replace ? 0.74 : 0.76) : 0.99;
     if (!MergeReevaluatedReservoir(result, source, ReservoirNormalization(source),
-        slot == 1 ? target : 0.0, 1, 0.99, selected)) return false;
+        weight, 1, draw, selected)) return false;
   }
   scale = ReservoirNormalization(result);
+  useThird = result.sample == 2;
   return result.candidate_count == 3 && isfinite(scale) &&
-      (target > 0.0 ? result.sample == 1 && scale > 0.0 :
+      (target > 0.0 ? result.sample == (replace ? 2 : 1) && scale > 0.0 :
           result.sample == kNoReservoirSample && scale == 0.0);
 }
 
@@ -278,15 +291,17 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
   const LightSample candidate = SampleLight(light, origin);
   const float3 outgoing = frame.ToLocal(-ray.Direction);
   float scale = 1.0;
+  bool useThird = false;
   if (ProbeReuse()) {
     const Spectrum b = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
         origin, candidate, OpenPbrVacuum(), false);
     // Surface invalid updates in the diagnostic image, including on zero runs.
-    if (!ProbeNormalization(b, scale)) return SpectrumConstant(65536.0);
+    if (!ProbeNormalization(b, scale, useThird)) return SpectrumConstant(65536.0);
     if (scale == 0.0) return SpectrumConstant(0.0);
   }
-  return throughput * sample.weight * ShadowedLight(y, frame, outgoing,
-      origin, candidate, OpenPbrVacuum()) * scale;
+  const Spectrum visible = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+      origin, candidate, OpenPbrVacuum());
+  return (useThird ? SpectrumFromRgb(SpectrumToRgb(visible).gbr * 3.0) : visible) * scale;
 }
 #endif
 

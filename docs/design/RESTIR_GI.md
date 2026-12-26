@@ -168,6 +168,23 @@ The boundary probe also runs `zero-replay`, forcing all destination targets
 to zero and requiring exact black. The general benchmark rejects black
 images. Invalid reservoir updates emit a bright diagnostic value.
 
+Two deterministic probes use the same source targets but make the last
+slot compete with the middle one. For the original unshadowed maximum
+channel magnitude t, the destination targets are (0, t, 3t). The last
+slot shares the original shadow segment and returns three times the
+original contribution in GBR order. For t > 0 its replacement probability
+is 3/4. The shader checks the selected slot and the script checks the
+image against the isolated term at the same 1e-5 tolerance.
+
+| Mode | Last draw | Selected slot (zero-based) | Normalization | Expected RGB |
+| --- | --- | --- | --- | --- |
+| `retain-replay` | 0.76 | 1 | 4/3 | 4/3 × original RGB |
+| `replace-replay` | 0.74 | 2 | 4/9 | 4/3 × original GBR |
+
+Both modes require black for t = 0. These synthetic candidates check
+selection and normalization only. They share a path and do not measure
+the distribution of independent proposals.
+
 The boundary probe also runs `persistent-replay` across two calls to
 `RenderScene` without an intervening scene upload. This mode adds three
 16-byte sections per pixel to the Wavefront path buffer. On the first
@@ -192,5 +209,5 @@ by replay. A further uninterrupted replay before the cut checks that a
 valid source survives more than one read. Recover each contribution from
 successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
 black or the original term at the same 1e-5 threshold. Camera motion still
-forces a fresh capture. Reprojection, per-pixel rejection and competing
-positive weights still need GPU checks before measuring reuse.
+forces a fresh capture. Reprojection, per-pixel rejection and remaining
+invalidation cases still need GPU checks before measuring reuse.

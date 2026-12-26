@@ -45,12 +45,14 @@ class GiControlTests(unittest.TestCase):
 
     @patch("builtins.print")
     def test_independent_products(self, _):
-        images = {"off": [3., 1.], "original-term": [2., 0.], "replay-term": [2., 0.],
-                  "residual": [1., 1.], "replay": [3., 1.],
-                  "stored-replay": [2., 0.], "dark-replay": [2. / 3, 0.]}
+        images = {"off": [4., 1., 7.], "original-term": [3., 0., 6.],
+                  "replay-term": [3., 0., 6.], "residual": [1., 1., 1.],
+                  "replay": [4., 1., 7.], "stored-replay": [3., 0., 6.],
+                  "dark-replay": [1., 0., 2.], "retain-replay": [4., 0., 8.],
+                  "replace-replay": [0., 8., 4.]}
         self.assertEqual(max(check_split("test", images.get).values()), 0)
         for name in images:
             with self.subTest(name=name), self.assertRaises(ValueError):
-                check_split("test", {**images, name: [3., .5]}.get)
+                check_split("test", {**images, name: [3., .5, 7.]}.get)
         with self.assertRaises(ValueError):
             check_split("test", lambda mode: [0.] if mode.endswith("term") else [1.])

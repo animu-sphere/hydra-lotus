@@ -3298,6 +3298,8 @@ private:
       if (std::strcmp(mode, "zero-replay") == 0) return 6;
       if (std::strcmp(mode, "stored-replay") == 0) return kStoredReplay;
       if (std::strcmp(mode, "persistent-replay") == 0) return kPersistentReplay;
+      if (std::strcmp(mode, "retain-replay") == 0) return 10;
+      if (std::strcmp(mode, "replace-replay") == 0) return 11;
       return 0;
     }();
     return gi_control;
