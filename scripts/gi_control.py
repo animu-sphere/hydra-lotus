@@ -125,6 +125,32 @@ def check_motion(image):
                 depth=stripes[4], normal=stripes[5])
 
 
+def check_reuse(load):
+    control, first = load("control"), load("first")
+    require(any(control) and any(first), "empty GI control")
+    require(error(load("cut"), control) <= 1e-5 and error(load("restart"), first) <= 1e-5,
+            "GI capture after a cut retained history")
+    forward = load("reuse")
+    require(forward == load("again"), "GI source recovery was not deterministic")
+
+    def compare(fresh, reused, dx, dy):
+        require(len(fresh) == len(reused) == 64 * 64 * 3, "wrong GI reuse size")
+        changed = 0
+        for i in range(64 * 64):
+            row, x = divmod(i, 64)
+            start = 3 * i
+            rgb = reused[start:start + 3]
+            require(max(map(abs, rgb)) < 65536, "invalid GI reservoir")
+            if error(rgb, fresh[start:start + 3]) > 1e-5:
+                require(0 <= x + dx < 64 and 0 <= 63 - row + dy < 64,
+                        "GI reuse outside the previous view")
+                changed += 1
+        require(changed, "no visible GI reuse")
+        return changed
+
+    return dict(forward=compare(control, forward, 12, 8), reverse=compare(first, load("reverse"), -12, -8))
+
+
 def check_resets(root):
     errors = {}
     path = root / "persistent-replay"
@@ -184,6 +210,11 @@ def boundaries(root, executable, shaders):
     motion = read_pfm(path / "motion.pfm")[1]
     errors["motion"] = check_motion(motion)
     require(read_pfm(path / "recovered.pfm")[1] == motion, "GI reprojection did not recover")
+    path = root / "reuse"
+    path.mkdir()
+    subprocess.run([executable, shaders, path, "--reuse"], check=True,
+                   env=dict(os.environ, LOTUS_GI_CONTROL="temporal-reuse"))
+    errors["reuse"] = check_reuse(lambda event: read_pfm(path / f"{event}.pfm")[1])
     return errors
 
 

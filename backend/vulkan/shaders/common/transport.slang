@@ -59,6 +59,7 @@ bool WeighFoundLight(PathState path) {
 #ifdef LOTUS_GI_CONTROL
 static const uint kReproject = 12;
 static const uint kCaptureAddress = 13;
+static const uint kTemporalReuse = 14;
 static const uint kSourceAddress = 6;
 static const uint kSourceGeometry = 7;
 #endif
@@ -77,6 +78,8 @@ public PathState StartPath(uint2 pixel) {
   u.y = NextRandom(path.rngState);
   float2 film = float2(pixel) + 0.5 + SampleBoxFilter(u);
 #ifdef LOTUS_GI_CONTROL
+  if (path_constants.gi_control == kTemporalReuse)
+    path_constants.gi_write[path.pixelIndex].receiver = uint4(0);
   if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject) {
     film = float2(pixel) + 0.5;
     if (path_constants.gi_control == kCaptureAddress)
@@ -182,10 +185,17 @@ static const uint kSourceBsdf = 6;
 static const uint kSourceLight = 7;
 static const uint kSourceHit = 8;
 
-// Primary hits have no continuation origin or throughput to load. Use
-// those two sections only until the first shade, with K=1 implicit.
-public void StoreGiProposal(uint slot, uint rng) {
-  if (path_constants.gi_control != kStoredReplay || path_constants.light_count == 0) return;
+bool ContinuousReflection(BsdfClosure closure);
+
+float ViewDepth(float4x4 viewMatrix, float3 position) {
+  const float4 view = mul(viewMatrix, float4(position, 1.0));
+  return all(isfinite(view)) && view.w > 0.0 ? -view.z / view.w : 0.0;
+}
+
+// Only fresh proposals cross the camera-to-shade barrier. K=1 implies W=1.
+public void StoreGiProposal(uint slot, uint rng, Hit hit, float3 direction) {
+  if ((path_constants.gi_control != kStoredReplay && path_constants.gi_control != kTemporalReuse) ||
+      path_constants.light_count == 0) return;
   // Skip the four primary MIS light draws on a private RNG copy.
   for (uint i = 0; i < 4; ++i) NextRandom(rng);
   float4 bsdf;
@@ -198,6 +208,17 @@ public void StoreGiProposal(uint slot, uint rng) {
   light.y = NextRandom(rng);
   light.z = NextRandom(rng);
   light.w = NextRandom(rng);
+  if (path_constants.gi_control == kTemporalReuse) {
+    const SurfaceHit x = ReconstructHit(hit, direction);
+    if (!x.valid_boundary || !ContinuousReflection(x.bsdf)) return;
+    GiRecord fresh;
+    fresh.receiver = uint4(slot, hit.instance, hit.primitive, 1);
+    fresh.geometry = float4(x.normal, ViewDepth(path_constants.gi_current_view, x.position));
+    fresh.bsdf = bsdf;
+    fresh.light = light;
+    path_constants.gi_write[slot] = fresh;
+    return;
+  }
   StoreSection(kOriginSection, slot, asuint(bsdf));
   StoreSection(kThroughputSection, slot, asuint(light));
 }
@@ -259,18 +280,23 @@ bool ContinuousReflection(BsdfClosure closure) {
   return closure.composed.count != 0;
 }
 
-float SourceDepth(float3 position) {
-  const float4 view = mul(path_constants.gi_source_view, float4(position, 1.0));
-  return all(isfinite(view)) && view.w > 0.0 ? -view.z / view.w : 0.0;
+uint PreviousGiSlot(float3 position) {
+  const float4 clip = mul(path_constants.gi_previous_clip, float4(position, 1.0));
+  const float4 mapping = path_constants.ndc_from_pixel;
+  const float2 pixel = (clip.xy / clip.w - mapping.zw) / mapping.xy;
+  const uint4 rect = path_constants.data_rect;
+  if (!all(isfinite(clip)) || clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w ||
+      !all(isfinite(pixel)) || any(pixel < float2(rect.xy)) || any(pixel >= float2(rect.xy + rect.zw)))
+    return kNoReservoirSample;
+  return uint(pixel.y) * path_constants.width + uint(pixel.x);
 }
 
 // Same tolerances and denominator as gi::Compatible. Never read geometry
 // from a miss or an excluded receiver.
-uint ReceiverStatus(uint4 record, uint2 identity, float4 expected) {
+uint ReceiverStatus(uint4 record, uint2 identity, float4 expected, float4 source) {
   if (record.w == 0) return 3;
   if (record.y != identity.x) return 4;
   if (record.z != identity.y) return 5;
-  const float4 source = asfloat(LoadSection(kSourceGeometry, record.x));
   if (!isfinite(expected.w) || expected.w <= 0.0 || !isfinite(source.w) ||
       abs(source.w - expected.w) > 0.01 * expected.w) return 6;
   const float cosine = dot(source.xyz, expected.xyz);
@@ -279,7 +305,7 @@ uint ReceiverStatus(uint4 record, uint2 identity, float4 expected) {
 
 Spectrum ProbeAddress(SurfaceHit x, uint slot) {
   const uint2 identity = LoadSection(kHitSection, slot).xy;
-  float4 geometry = float4(x.normal, SourceDepth(x.position));
+  float4 geometry = float4(x.normal, ViewDepth(path_constants.gi_source_view, x.position));
   if (path_constants.gi_control == kCaptureAddress) {
     uint4 record = uint4(slot, identity, 1);
     // Interleave known faults with real matches. Perturb only captured
@@ -299,19 +325,57 @@ Spectrum ProbeAddress(SurfaceHit x, uint slot) {
     StoreSection(kSourceGeometry, slot, asuint(geometry));
     return SpectrumConstant(0.0);
   }
-  const float4 clip = mul(path_constants.gi_previous_clip, float4(x.position, 1.0));
-  const float4 mapping = path_constants.ndc_from_pixel;
-  const float2 pixel = (clip.xy / clip.w - mapping.zw) / mapping.xy;
-  const uint4 rect = path_constants.data_rect;
-  if (!all(isfinite(clip)) || clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w ||
-      !all(isfinite(pixel)) || any(pixel < float2(rect.xy)) || any(pixel >= float2(rect.xy + rect.zw)))
-    return SpectrumFromRgb(float3(0, 0, 2));
-  const uint previous = uint(pixel.y) * path_constants.width + uint(pixel.x);
+  const uint previous = PreviousGiSlot(x.position);
+  if (previous == kNoReservoirSample) return SpectrumFromRgb(float3(0, 0, 2));
   const uint4 record = LoadSection(kSourceAddress, previous);
   if (record.x != previous) return SpectrumConstant(65536.0);
-  const uint status = ReceiverStatus(record, identity, geometry);
+  const uint status = record.w == 0 ? 3 : ReceiverStatus(record, identity, geometry,
+      asfloat(LoadSection(kSourceGeometry, previous)));
   return SpectrumFromRgb(float3(record.x % path_constants.width + 1,
       record.x / path_constants.width + 1, status));
+}
+
+// A null replay remains in the count. Live reuse defers the shadow ray
+// until after selection. The older ownership probes return visible RGB.
+Spectrum EvaluateGi(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u, float4 light,
+    uint rng, Spectrum throughput, out RayDesc shadow) {
+  shadow = (RayDesc)0;
+  BsdfSampleResult sample;
+  if (!BsdfSample(x.bsdf, wo, u, sample)) return SpectrumConstant(0.0);
+  RayDesc ray;
+  ray.Origin = OffsetRayOrigin(x.position, x.normal);
+  ray.Direction = normalize(basis.ToWorld(sample.wi));
+  ray.TMin = 0.0;
+  ray.TMax = kFloatMax;
+  if (dot(ray.Direction, x.normal) <= 0.0) return SpectrumConstant(0.0);
+  Hit hit;
+  if (!Trace(ray, rng, hit)) return SpectrumConstant(0.0);
+  const SurfaceHit y = ReconstructHit(hit, ray.Direction, SceneMedia(uint4(0)));
+  if (!y.valid_boundary || !ContinuousReflection(y.bsdf)) return SpectrumConstant(0.0);
+  const ShadingFrame frame = MakeShadingFrame(y.shading_normal);
+  const float3 origin = OffsetRayOrigin(y.position, y.normal);
+  const LightSample candidate = SampleLight(light, origin);
+  const float3 outgoing = frame.ToLocal(-ray.Direction);
+  if (path_constants.gi_control == kTemporalReuse) {
+    shadow.Origin = origin;
+    shadow.Direction = candidate.direction;
+    shadow.TMin = 0.0;
+    shadow.TMax = candidate.distance;
+    return throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+        origin, candidate, OpenPbrVacuum(), false);
+  }
+  float scale = 1.0;
+  bool useThird = false;
+  if (ProbeReuse()) {
+    const Spectrum b = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+        origin, candidate, OpenPbrVacuum(), false);
+    // Surface invalid updates in the diagnostic image, including on zero runs.
+    if (!ProbeNormalization(b, scale, useThird)) return SpectrumConstant(65536.0);
+    if (scale == 0.0) return SpectrumConstant(0.0);
+  }
+  const Spectrum visible = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
+      origin, candidate, OpenPbrVacuum());
+  return (useThird ? SpectrumFromRgb(SpectrumToRgb(visible).gbr * 3.0) : visible) * scale;
 }
 
 // K=1, W=1. Replay the original three BSDF and four light coordinates.
@@ -346,34 +410,51 @@ Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
     light = storedLight;
     throughput = throughput * source.w;
   }
-  BsdfSampleResult sample;
-  if (!BsdfSample(x.bsdf, wo, u, sample)) return SpectrumConstant(0.0);
-  RayDesc ray;
-  ray.Origin = OffsetRayOrigin(x.position, x.normal);
-  ray.Direction = normalize(basis.ToWorld(sample.wi));
-  ray.TMin = 0.0;
-  ray.TMax = kFloatMax;
-  if (dot(ray.Direction, x.normal) <= 0.0) return SpectrumConstant(0.0);
-  Hit hit;
-  if (!Trace(ray, rng, hit)) return SpectrumConstant(0.0);
-  const SurfaceHit y = ReconstructHit(hit, ray.Direction, SceneMedia(uint4(0)));
-  if (!y.valid_boundary || !ContinuousReflection(y.bsdf)) return SpectrumConstant(0.0);
-  const ShadingFrame frame = MakeShadingFrame(y.shading_normal);
-  const float3 origin = OffsetRayOrigin(y.position, y.normal);
-  const LightSample candidate = SampleLight(light, origin);
-  const float3 outgoing = frame.ToLocal(-ray.Direction);
-  float scale = 1.0;
-  bool useThird = false;
-  if (ProbeReuse()) {
-    const Spectrum b = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
-        origin, candidate, OpenPbrVacuum(), false);
-    // Surface invalid updates in the diagnostic image, including on zero runs.
-    if (!ProbeNormalization(b, scale, useThird)) return SpectrumConstant(65536.0);
-    if (scale == 0.0) return SpectrumConstant(0.0);
+  const bool reuse = path_constants.gi_control == kTemporalReuse;
+  uint previous = kNoReservoirSample;
+  if (reuse && path_constants.gi_read != 0) {
+    const uint address = PreviousGiSlot(x.position);
+    if (address != kNoReservoirSample) {
+      GiRecord* history = (GiRecord*)path_constants.gi_read;
+      const uint4 record = history[address].receiver;
+      const float depth = ViewDepth(path_constants.gi_source_view, x.position);
+      if (record.w != 0 && record.x == address &&
+          ReceiverStatus(record, LoadSection(kHitSection, slot).xy,
+              float4(x.normal, depth), history[address].geometry) == 1)
+        previous = address;
+    }
   }
-  const Spectrum visible = throughput * sample.weight * ShadowedLight(y, frame, outgoing,
-      origin, candidate, OpenPbrVacuum());
-  return (useThird ? SpectrumFromRgb(SpectrumToRgb(visible).gbr * 3.0) : visible) * scale;
+
+  Reservoir result = EmptyReservoir();
+  uint selection = SeedRandom(slot, path_constants.sample_index ^ 0x9e3779b9u);
+  Spectrum chosen = SpectrumConstant(0.0);
+  RayDesc segment = (RayDesc)0;
+  const uint count = previous == kNoReservoirSample ? 1 : 2;
+  [loop] for (uint i = 0; i < count; ++i) {
+    if (i == 1) {
+      GiRecord* history = (GiRecord*)path_constants.gi_read;
+      const GiRecord source = history[previous];
+      if (source.bsdf.w != 1.0) return SpectrumConstant(65536.0);
+      u = source.bsdf.xyz;
+      light = source.light;
+    }
+    RayDesc shadow;
+    const Spectrum b = EvaluateGi(x, basis, wo, u, light, rng, throughput, shadow);
+    if (!reuse) return b;
+    const float3 rgb = abs(SpectrumToRgb(b));
+    const float target = max(rgb.x, max(rgb.y, rgb.z));
+    bool selected;
+    if (!IsFinite(b) || !StreamReservoirCandidate(result, i, target, 1.0,
+        NextRandom(selection), selected)) return SpectrumConstant(65536.0);
+    if (selected) {
+      chosen = b;
+      segment = shadow;
+    }
+  }
+  if (result.sample == kNoReservoirSample) return SpectrumConstant(0.0);
+  const float scale = ReservoirNormalization(result);
+  if (!(scale > 0.0) || !isfinite(scale)) return SpectrumConstant(65536.0);
+  return chosen * (scale * ShadowTransmittance(segment));
 }
 #endif
 
@@ -480,7 +561,8 @@ public bool ScatterPath(inout PathState path, Hit hit) {
   if (path.depth == 0 && path_constants.gi_control != 0) {
     if (path_constants.light_count != 0 && media.count == 0 && ContinuousReflection(surface.bsdf)) {
       path.flags |= kGiReceiver;
-      if (path_constants.gi_control == kReplay || (TermOnly() && path_constants.gi_control != kOriginalTerm))
+      if (path_constants.gi_control == kReplay || path_constants.gi_control == kTemporalReuse ||
+          (TermOnly() && path_constants.gi_control != kOriginalTerm))
         path.radiance = path.radiance + ReplayIndirect(surface, basis, wo, u,
             path.rngState, path.throughput, path.pixelIndex);
     }

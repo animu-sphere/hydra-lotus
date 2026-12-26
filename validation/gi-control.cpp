@@ -12,9 +12,10 @@ int main(int argc, char** argv) try {
   using namespace Lotus;
   const bool history = argc == 4 && std::strcmp(argv[3], "--history") == 0;
   const bool motion = argc == 4 && std::strcmp(argv[3], "--motion") == 0;
+  const bool reuse = argc == 4 && std::strcmp(argv[3], "--reuse") == 0;
   const bool pairs = history || (argc == 4 && std::strcmp(argv[3], "--pairs") == 0);
-  if (argc != 3 && !pairs && !motion)
-    throw std::runtime_error("expected shader and output directories and optional --pairs, --history or --motion");
+  if (argc != 3 && !pairs && !motion && !reuse)
+    throw std::runtime_error("expected shader and output directories and optional --pairs, --history, --motion or --reuse");
   const auto shaders = ShadersIn(argv[1]);
   FrameStatus status;
   std::string detail;
@@ -60,12 +61,31 @@ int main(int argc, char** argv) try {
       if (!error.empty())
         throw std::runtime_error(error);
     };
-    if (motion) {
+    if (motion || reuse) {
       TemporalFrameSettings temporal;
       auto previous = snapshot;
       // At 64x64 the old camera sees each point 12 pixels right and 8 down.
       previous.camera.projection[8] -= 0.375F;
       previous.camera.projection[9] = 0.25F;
+      if (reuse) {
+        // Alternate cameras to reset progressive colour without expiring GI.
+        save("control.pfm", renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings));
+        const auto step = [&](const char* file, const FrameSnapshot& view, bool cut) {
+          temporal.camera_cut = cut;
+          const auto frame = renderer->RenderTemporalScene(view, target, 1, temporal, settings);
+          save(file, frame);
+          if (frame.samples_per_pixel != 1)
+            throw std::runtime_error("expected a fresh colour sample");
+          ++temporal.frame_index;
+        };
+        step("first.pfm", previous, false);
+        step("reuse.pfm", snapshot, false);
+        step("reverse.pfm", previous, false);
+        step("cut.pfm", snapshot, true);
+        step("restart.pfm", previous, true);
+        step("again.pfm", snapshot, false);
+        return;
+      }
       save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
       ++temporal.frame_index;
       save(name, renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings));
@@ -116,7 +136,7 @@ int main(int argc, char** argv) try {
       }
     }
   };
-  if (motion) {
+  if (motion || reuse) {
     // Offset both cameras by a quarter pixel to avoid exact shared-edge
     // hits on the diagonal of the back wall.
     auto camera = world.Commit().camera;

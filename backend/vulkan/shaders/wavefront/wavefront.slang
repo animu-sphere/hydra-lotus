@@ -233,7 +233,7 @@ void Camera(uint index) {
   Hit hit;
   if (Trace(path.ray, path.rngState, hit)) {
 #ifdef LOTUS_GI_CONTROL
-    StoreGiProposal(slot, path.rngState);
+    StoreGiProposal(slot, path.rngState, hit, path.ray.Direction);
 #endif
     StoreSection(kDirectionSection, slot,
         Pack(path.ray.Direction, path.ray.TMax));

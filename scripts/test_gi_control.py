@@ -2,10 +2,24 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_history, check_motion, check_persistent, check_split, check_zero, error
+from gi_control import check_history, check_motion, check_persistent, check_reuse, check_split, check_zero, error
 
 
 class GiControlTests(unittest.TestCase):
+    def test_temporal_proposal_recovery(self):
+        fresh = [1.] * (64 * 64 * 3)
+        changed = fresh.copy()
+        changed[len(fresh) // 2 + 96] = 2.
+        images = dict(control=fresh, first=fresh, cut=fresh, restart=fresh,
+                      reuse=changed, reverse=changed, again=changed)
+        self.assertEqual(check_reuse(images.get), dict(forward=1, reverse=1))
+        outside = fresh.copy()
+        outside[0] = 2.
+        for patch in (dict(reuse=fresh, again=fresh), dict(again=fresh), dict(cut=changed),
+                      dict(reuse=outside, again=outside), dict(reverse=fresh)):
+            with self.assertRaises(ValueError):
+                check_reuse({**images, **patch}.get)
+
     def test_previous_pixel(self):
         image = [0.] * (64 * 64 * 3)
         image[:3] = [0, 0, 2]

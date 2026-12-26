@@ -247,6 +247,30 @@ The third frame must capture again because the lookup consumed the
 source. Interrupt that capture with an ordinary call and verify that
 the temporal stream resumes without previous metadata. Both the
 interruption and resumed capture must be black. The next lookup must
-reproduce the first diagnostic image exactly. The probe checks addresses
-and compatibility. Cross-pixel proposal replay and switching between
-live reuse modes remain part of the candidate implementation.
+reproduce the first diagnostic image exactly.
+
+### Wavefront proposal reuse
+
+With `LOTUS_GI_CONTROL=temporal-reuse`, a one-sample temporal Wavefront
+call with MIS and deterministic coverage can reuse actual proposals.
+The camera kernel clears validity even on misses and writes eligible
+fresh hits before the existing camera-to-shade barrier. Each 64-byte
+record stores slot, instance, primitive, validity, geometric normal,
+linear depth, seven uniform draws and W = 1. K = 1 is implicit. The
+two device buffers alternate only after the submission fence signals.
+The host owns the frame and scene identity for each complete image.
+
+Shade uses the ordinary jittered ray. It reprojects the current hit,
+checks the previous receiver and replays accepted coordinates at the
+current closure. The local candidate always participates, including
+when it misses. Stream the unshadowed maximum absolute RGB channel
+with unit proposal density and a separate selection RNG. Trace only
+the winning shadow segment for the GI estimate. Keep the ordinary
+continuation and residual unchanged. No merged result enters history.
+
+The `--reuse` check alternates the two off-axis cameras with progressive
+colour restarting on every move. Compare a cut with ordinary Wavefront
+at the 1e-5 gate. Require visible changes in both directions, no changes
+outside the previous image and exact replay after restarting the pair.
+This exercises record exchange and recovery, without claiming convergence
+or a timing improvement.
