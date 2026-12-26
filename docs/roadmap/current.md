@@ -38,7 +38,8 @@ Repeat its timings sequentially with the reuse candidates.
   or Reference. [Proposal reuse](../design/RESTIR_GI.md#wavefront-proposal-reuse)
   evaluates accepted temporal and right-neighbour proposals. The same
   renderer checks all six transitions among temporal, spatial and combined
-  reuse. Check release of disabled storage before timing.
+  reuse. Allocation checks cover spatial-only storage, explicit disable,
+  sampling bypass and re-enabling with empty history.
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do
   not justify their cost.

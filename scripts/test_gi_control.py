@@ -2,11 +2,20 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import (check_history, check_modes, check_motion, check_persistent,
+from gi_control import (check_history, check_modes, check_motion, check_persistent, check_release,
                         check_reuse, check_split, check_zero, error)
 
 
 class GiControlTests(unittest.TestCase):
+    def test_disabled_and_restored_sources(self):
+        images = {"control": [1.], "first": [2.], "reuse": [3.], "reverse": [4.],
+                  "disabled": [1.], "enabled": [2.], "enabled-warm": [3.],
+                  "restored": [1.], "restored-warm": [4.]}
+        check_release(images.get)
+        for event in ("disabled", "enabled", "enabled-warm", "restored", "restored-warm"):
+            with self.subTest(event=event), self.assertRaises(ValueError):
+                check_release({**images, event: [0.]}.get)
+
     def test_mode_changes(self):
         fresh = [1.] * (64 * 64 * 3)
         spatial, temporal, combined = ([v] + fresh[1:] for v in (2., 3., 4.))

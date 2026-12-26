@@ -757,12 +757,19 @@ struct Targets {
 class VulkanOffscreenRenderer final : public OffscreenRenderer {
 public:
 #if defined(LOTUS_GI_CONTROL)
-  void SetGiMode(vulkan_internal::gi::Mode mode) {
+  void SetGiMode(std::optional<vulkan_internal::gi::Mode> mode) {
     if (GiControl() != kTemporalReuse)
       throw std::logic_error("GI mode changes require the temporal-reuse pipeline");
     if (gi_mode_ != mode) {
       gi_source_.reset();
       gi_mode_ = mode;
+      // Render calls return after the fence. No record is in flight here.
+      if (!mode)
+        ReleaseGiRecords();
+      else if (*mode == vulkan_internal::gi::Mode::Spatial) {
+        gi_write_ = 0;
+        DestroyTemporalBuffer(gi_records_[1]);
+      }
     }
   }
 #endif
@@ -1272,25 +1279,30 @@ public:
         source = GiSourceKey{key, settings.light_crossing, true};
         source->view.world_to_clip = {};
       }
-      if (GiControl() == kTemporalReuse && rendering_temporal_ && samples_to_add == 1 &&
+      if (GiControl() == kTemporalReuse && gi_mode_ && rendering_temporal_ && samples_to_add == 1 &&
           frame_count == 1 && GiEligible(settings)) {
         gi_active_ = true;
         source = GiSourceKey{key, settings.light_crossing, true};
         source->view.world_to_clip = {};
         // A fresh temporal batch offsets the RNG but keeps the same stream.
         source->view.sample_index = gi_stream_start_;
-        if (gi_mode_ == vulkan_internal::gi::Mode::Spatial)
+        const bool spatial_only = gi_mode_ == vulkan_internal::gi::Mode::Spatial;
+        if (spatial_only)
           source.reset();
-        for (auto& buffer : gi_records_) {
-          if (!EnsureTemporalBuffer(buffer, VkDeviceSize{target.width} * target.height * 64,
+        for (unsigned i = 0; i < (spatial_only ? 1u : 2u); ++i) {
+          if (!EnsureTemporalBuffer(gi_records_[i], VkDeviceSize{target.width} * target.height * 64,
                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
-                  false, detail))
+                  false, detail)) {
+            ReleaseGiRecords();
             return Evidence(FrameStatus::Fail, detail);
+          }
         }
       }
 #endif
     }
 #if defined(LOTUS_GI_CONTROL)
+    if (GiControl() == kTemporalReuse && !gi_active_)
+      ReleaseGiRecords();
     if (gi_source_ != source)
       gi_source_.reset();
     // A lookup never publishes the old capture as a new frame.
@@ -1359,7 +1371,7 @@ public:
 #if defined(LOTUS_GI_CONTROL)
       // Only a completed submission can provide records to the next one.
       gi_source_ = source;
-      if (gi_active_)
+      if (gi_active_ && gi_mode_ != vulkan_internal::gi::Mode::Spatial)
         gi_write_ ^= 1U;
 #endif
       if (add_sample) {
@@ -2731,13 +2743,20 @@ public:
     return false;
   }
 
+#if defined(LOTUS_GI_CONTROL)
+  void ReleaseGiRecords() {
+    gi_source_.reset();
+    gi_active_ = false;
+    gi_write_ = 0;
+    for (auto& buffer : gi_records_)
+      DestroyTemporalBuffer(buffer);
+  }
+#endif
+
   void DestroyWavefront(Targets& t) {
 #if defined(LOTUS_GI_CONTROL)
-    if (&t == &scene_targets_) {
-      gi_source_.reset();
-      for (auto& buffer : gi_records_)
-        DestroyTemporalBuffer(buffer);
-    }
+    if (&t == &scene_targets_)
+      ReleaseGiRecords();
 #endif
     if (t.queue_mapped != nullptr)
       vkUnmapMemory(device_, t.queue_readback_memory);
@@ -4127,7 +4146,7 @@ private:
   std::uint32_t gi_write_ = 0;
   std::uint32_t gi_stream_start_ = 0;
   bool gi_active_ = false;
-  vulkan_internal::gi::Mode gi_mode_ = vulkan_internal::gi::Mode::Temporal;
+  std::optional<vulkan_internal::gi::Mode> gi_mode_ = vulkan_internal::gi::Mode::Temporal;
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;
@@ -4230,7 +4249,7 @@ private:
 } // namespace
 
 #if defined(LOTUS_GI_CONTROL)
-void vulkan_internal::gi::SetMode(OffscreenRenderer& renderer, Mode mode) {
+void vulkan_internal::gi::SetMode(OffscreenRenderer& renderer, std::optional<Mode> mode) {
   dynamic_cast<VulkanOffscreenRenderer&>(renderer).SetGiMode(mode);
 }
 #endif

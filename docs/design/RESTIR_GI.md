@@ -288,3 +288,21 @@ A first Combined image must equal Spatial, and a first Temporal image
 must equal the local control. A second Combined frame must differ from
 both single modes. Check the rightmost column against the local control
 to catch row wrapping.
+
+The `gi.sources` residency group counts the dedicated Vulkan device
+allocations including alignment. Temporal and Combined hold two records
+per pixel. Spatial keeps only the fresh image and releases the second
+buffer on entry. Passing `std::nullopt` to `SetMode` frees both buffers
+immediately. An ineligible render also drops them. Re-enabling allocates
+on the first eligible frame and starts with no readable history.
+
+The probe queries residency before and after each transition, including
+disable without drawing and bypass through BSDF sampling. Require zero
+allocations and zero bytes while disabled. Compare the next two images
+after each restart with the cold and warm controls.
+
+In the 64×64 boundary run, the two allocations totalled 524,288 bytes.
+Spatial held one allocation of 262,144 bytes. Both explicit disable and
+BSDF bypass returned the group to zero bytes. This checks the lifetime
+of the proposal buffers only. Measure full renderer residency separately
+at the campaign resolutions.

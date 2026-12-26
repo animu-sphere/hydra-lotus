@@ -69,8 +69,23 @@ int main(int argc, char** argv) try {
       previous.camera.projection[8] -= 0.375F;
       previous.camera.projection[9] = 0.25F;
       if (reuse) {
+        const auto check_storage = [&](unsigned expected) {
+          std::uint64_t bytes = 0;
+          unsigned allocations = 0;
+          for (const auto& group : renderer->Residency().groups) {
+            if (group.owner == "gi.sources") {
+              bytes += group.bytes;
+              allocations += group.allocations;
+            }
+          }
+          if (allocations != expected || (!expected && bytes) ||
+              bytes < std::uint64_t{expected} * target.width * target.height * 64)
+            throw std::runtime_error("unexpected GI source residency");
+          std::cout << "GI sources " << allocations << " allocations, " << bytes << " bytes\n";
+        };
         // Alternate cameras to reset progressive colour without expiring GI.
         save("control.pfm", renderer->RenderScene(ExtractDrawSummary(snapshot), target, 1, settings));
+        check_storage(0);
         const auto step = [&](const char* file, const FrameSnapshot& view, bool cut) {
           temporal.camera_cut = cut;
           const auto frame = renderer->RenderTemporalScene(view, target, 1, temporal, settings);
@@ -80,6 +95,7 @@ int main(int argc, char** argv) try {
           ++temporal.frame_index;
         };
         step("first.pfm", previous, false);
+        check_storage(2);
         step("reuse.pfm", snapshot, false);
         step("reverse.pfm", previous, false);
         step("cut.pfm", snapshot, true);
@@ -89,12 +105,15 @@ int main(int argc, char** argv) try {
         using vulkan_internal::gi::SetMode;
         // Cover all directed transitions without a cut or a new renderer.
         SetMode(*renderer, Mode::Spatial);
+        check_storage(1);
         step("spatial-old.pfm", previous, false);
         step("spatial.pfm", snapshot, false);
+        check_storage(1);
         SetMode(*renderer, Mode::Combined);
         step("combined-cold.pfm", previous, false);
         SetMode(*renderer, Mode::Combined); // Idempotent, keep the capture.
         step("combined.pfm", snapshot, false);
+        check_storage(2);
         SetMode(*renderer, Mode::Temporal);
         step("temporal-cold.pfm", previous, false);
         step("temporal.pfm", snapshot, false);
@@ -104,6 +123,25 @@ int main(int argc, char** argv) try {
         step("spatial-return.pfm", snapshot, false);
         SetMode(*renderer, Mode::Temporal);
         step("temporal-return.pfm", previous, false);
+        check_storage(2);
+        SetMode(*renderer, std::nullopt);
+        check_storage(0);
+        step("disabled.pfm", snapshot, false);
+        check_storage(0);
+        SetMode(*renderer, Mode::Temporal);
+        check_storage(0); // Lazy allocation.
+        step("enabled.pfm", previous, false);
+        check_storage(2);
+        step("enabled-warm.pfm", snapshot, false);
+        settings.light_sampling = LightSampling::Bsdf;
+        step("bypass.pfm", previous, false);
+        check_storage(0);
+        settings.light_sampling = LightSampling::Mis;
+        step("restored.pfm", snapshot, false);
+        check_storage(2);
+        step("restored-warm.pfm", previous, false);
+        SetMode(*renderer, std::nullopt);
+        check_storage(0);
         return;
       }
       save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));

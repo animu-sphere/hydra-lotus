@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
 #include <stdexcept>
 
 namespace Lotus {
@@ -45,7 +46,8 @@ enum class Mode { Spatial,
   Combined };
 
 // Private opt-in renderer control. The public renderer ABI stays unchanged.
-void SetMode(OffscreenRenderer& renderer, Mode mode);
+// A disengaged mode disables reuse and releases all source storage.
+void SetMode(OffscreenRenderer& renderer, std::optional<Mode> mode);
 
 struct HistoryKey {
   std::uint64_t scene_generation;

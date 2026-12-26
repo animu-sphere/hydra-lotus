@@ -169,6 +169,13 @@ def check_modes(load):
     require(max(map(abs, spatial + combined)) < 65536, "invalid GI mode output")
 
 
+def check_release(load):
+    for event, baseline in (("disabled", "control"), ("enabled", "first"),
+                            ("enabled-warm", "reuse"), ("restored", "control"),
+                            ("restored-warm", "reverse")):
+        require(error(load(event), load(baseline)) <= 1e-5, f"GI release mismatch at {event}")
+
+
 def check_resets(root):
     errors = {}
     path = root / "persistent-replay"
@@ -232,11 +239,13 @@ def boundaries(root, executable, shaders):
     path.mkdir()
     subprocess.run([executable, shaders, path, "--reuse"], check=True,
                    env=dict(os.environ, LOTUS_GI_CONTROL="temporal-reuse"))
+
     def load_reuse(event):
         return read_pfm(path / f"{event}.pfm")[1]
 
     errors["reuse"] = check_reuse(load_reuse)
     check_modes(load_reuse)
+    check_release(load_reuse)
     return errors
 
 
