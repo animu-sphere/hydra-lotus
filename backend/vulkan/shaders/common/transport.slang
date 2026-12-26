@@ -56,6 +56,11 @@ bool WeighFoundLight(PathState path) {
 // A pixel's camera path for the frame's sample index: its camera ray goes
 // through a uniformly distributed point of the pixel (the 1-pixel box
 // filter).
+#ifdef LOTUS_GI_CONTROL
+static const uint kReproject = 12;
+static const uint kCaptureAddress = 13;
+static const uint kSourceAddress = 6;
+#endif
 public PathState StartPath(uint2 pixel) {
   PathState path;
   path.solids = uint4(0);
@@ -69,7 +74,14 @@ public PathState StartPath(uint2 pixel) {
   float2 u;
   u.x = NextRandom(path.rngState);
   u.y = NextRandom(path.rngState);
-  const float2 film = float2(pixel) + 0.5 + SampleBoxFilter(u);
+  float2 film = float2(pixel) + 0.5 + SampleBoxFilter(u);
+#ifdef LOTUS_GI_CONTROL
+  if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject) {
+    film = float2(pixel) + 0.5;
+    if (path_constants.gi_control == kCaptureAddress)
+      StoreSection(kSourceAddress, path.pixelIndex, uint4(pixel + 1, 1, 0));
+  }
+#endif
   path.ray = CameraRay(film * path_constants.ndc_from_pixel.xy +
                        path_constants.ndc_from_pixel.zw);
   return path;
@@ -199,6 +211,8 @@ bool ProbeReuse() {
 }
 
 bool TermOnly() {
+  if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject)
+    return true;
   return path_constants.gi_control == kOriginalTerm || path_constants.gi_control == kReplayTerm ||
       path_constants.gi_control == kStoredReplay ||
       path_constants.gi_control == kPersistentReplay ||
@@ -244,10 +258,24 @@ bool ContinuousReflection(BsdfClosure closure) {
   return closure.composed.count != 0;
 }
 
+Spectrum ProbeAddress(float3 position) {
+  const float4 clip = mul(path_constants.gi_previous_clip, float4(position, 1.0));
+  const float4 mapping = path_constants.ndc_from_pixel;
+  const float2 pixel = (clip.xy / clip.w - mapping.zw) / mapping.xy;
+  const uint4 rect = path_constants.data_rect;
+  if (!all(isfinite(clip)) || clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w ||
+      !all(isfinite(pixel)) || any(pixel < float2(rect.xy)) || any(pixel >= float2(rect.xy + rect.zw)))
+    return SpectrumFromRgb(float3(0, 0, 2));
+  const uint slot = uint(pixel.y) * path_constants.width + uint(pixel.x);
+  return SpectrumFromRgb(float3(LoadSection(kSourceAddress, slot).xyz));
+}
+
 // K=1, W=1. Replay the original three BSDF and four light coordinates.
 // The RNG copy supplies the light draws even for a null candidate.
 Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
     uint rng, Spectrum throughput, uint slot) {
+  if (path_constants.gi_control == kCaptureAddress) return SpectrumConstant(0.0);
+  if (path_constants.gi_control == kReproject) return ProbeAddress(x.position);
   float4 light;
   light.x = NextRandom(rng);
   light.y = NextRandom(rng);

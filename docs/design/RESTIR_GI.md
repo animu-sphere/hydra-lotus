@@ -209,5 +209,15 @@ by replay. A further uninterrupted replay before the cut checks that a
 valid source survives more than one read. Recover each contribution from
 successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
 black or the original term at the same 1e-5 threshold. Camera motion still
-forces a fresh capture. Reprojection, per-pixel rejection and remaining
-invalidation cases still need GPU checks before measuring reuse.
+forces a fresh capture in this same-pixel mode.
+
+The separate `reproject` probe runs `--motion` with centred camera rays.
+It writes one 16-byte address record per pixel, including misses. The
+second temporal submission transforms eligible hits by the previous
+Vulkan world-to-clip matrix and inverts the unchanged viewport mapping.
+Check clip and data bounds before loading the source. The diagnostic
+image returns the stored one-based coordinates and status 1, or (0, 0, 2)
+outside. The previous off-axis projection shifts every point by (+12, +8)
+pixels at 64×64. Check every reported address against this fixed shift
+and require both outcomes. The lookup consumes the capture. This probe
+does not yet replay a proposal across frames.

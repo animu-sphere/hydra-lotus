@@ -2,10 +2,20 @@
 import unittest
 from unittest.mock import patch
 
-from gi_control import check_history, check_persistent, check_split, check_zero, error
+from gi_control import check_history, check_motion, check_persistent, check_split, check_zero, error
 
 
 class GiControlTests(unittest.TestCase):
+    def test_previous_pixel(self):
+        image = [0.] * (64 * 64 * 3)
+        image[:3] = [0, 0, 2]
+        image[-192:-189] = [13, 9, 1]
+        self.assertEqual(check_motion(image), dict(inside=1, outside=1))
+        for address in ([1, 1, 1], [0, 0, 2], [0, 0, 0]):
+            image[-192:-189] = address
+            with self.assertRaises(ValueError):
+                check_motion(image)
+
     def test_history_resets_and_recovery(self):
         # Cumulative number of replays. The first two submissions included one.
         counts = [1, 2, 3, 3, 4, 4, 5, 5, 6]

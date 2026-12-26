@@ -274,6 +274,9 @@ public struct PathConstants {
   public TextureInputRecord* material_bindings;
   // The composed closures' directional albedo tables (albedo.slang).
   public float* albedo_tables;
+#ifdef LOTUS_GI_CONTROL
+  public float4x4 gi_previous_clip;
+#endif
 };
 public static const uint kBsdfSampling = 0;
 public static const uint kMisLightSampling = 1;

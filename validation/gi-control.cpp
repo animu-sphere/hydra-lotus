@@ -11,9 +11,10 @@
 int main(int argc, char** argv) try {
   using namespace Lotus;
   const bool history = argc == 4 && std::strcmp(argv[3], "--history") == 0;
+  const bool motion = argc == 4 && std::strcmp(argv[3], "--motion") == 0;
   const bool pairs = history || (argc == 4 && std::strcmp(argv[3], "--pairs") == 0);
-  if (argc != 3 && !pairs)
-    throw std::runtime_error("expected shader and output directories and optional --pairs or --history");
+  if (argc != 3 && !pairs && !motion)
+    throw std::runtime_error("expected shader and output directories and optional --pairs, --history or --motion");
   const auto shaders = ShadersIn(argv[1]);
   FrameStatus status;
   std::string detail;
@@ -58,6 +59,17 @@ int main(int argc, char** argv) try {
       if (!error.empty())
         throw std::runtime_error(error);
     };
+    if (motion) {
+      TemporalFrameSettings temporal;
+      auto previous = snapshot;
+      // At 64x64 the old camera sees each point 12 pixels right and 8 down.
+      previous.camera.projection[8] = -0.375F;
+      previous.camera.projection[9] = 0.25F;
+      save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
+      ++temporal.frame_index;
+      save(name, renderer->RenderTemporalScene(snapshot, target, 1, temporal, settings));
+      return;
+    }
     const auto draw = ExtractDrawSummary(snapshot);
     save(name, renderer->RenderScene(draw, target, 1, settings));
     if (replay)
@@ -79,6 +91,10 @@ int main(int argc, char** argv) try {
       }
     }
   };
+  if (motion) {
+    render("motion.pfm", 2);
+    return 0;
+  }
   render("one.pfm", 1);
   render("mixed.pfm", 2, pairs ? "mean.pfm" : nullptr, history);
   if (pairs) {

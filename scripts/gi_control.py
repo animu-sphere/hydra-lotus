@@ -97,6 +97,25 @@ def check_history(original, mean, frames):
     return errors
 
 
+def check_motion(image):
+    require(len(image) == 64 * 64 * 3, "invalid motion image")
+    inside = outside = 0
+    for index in range(64 * 64):
+        rgb = image[3 * index:3 * index + 3]
+        if not any(rgb):  # No eligible primary receiver.
+            continue
+        row, column = divmod(index, 64)
+        x, y = column + 12, 63 - row + 8  # PFM rows run bottom to top.
+        if x >= 64 or y >= 64:
+            require(rgb == [0, 0, 2], f"outside lookup at {index}")
+            outside += 1
+        else:
+            require(rgb == [x + 1, y + 1, 1], f"wrong previous pixel at {index}")
+            inside += 1
+    require(inside and outside, "missing motion coverage")
+    return dict(inside=inside, outside=outside)
+
+
 def boundaries(root, executable, shaders):
     def render(mode):
         path = root / mode
@@ -128,6 +147,12 @@ def boundaries(root, executable, shaders):
                             read_pfm(path / "mean.pfm")[1],
                             [read_pfm(path / f"history-{i}.pfm")[1] for i in range(9)])
     errors.update({f"history_{key}": value for key, value in history.items()})
+    path = root / "motion"
+    path.mkdir()
+    subprocess.run([executable, shaders, path, "--motion"], check=True,
+                   env=dict(os.environ, LOTUS_GI_CONTROL="reproject"))
+    check_zero(read_pfm(path / "capture.pfm")[1])
+    errors["motion"] = check_motion(read_pfm(path / "motion.pfm")[1])
     return errors
 
 
