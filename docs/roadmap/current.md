@@ -19,39 +19,12 @@ P0 tasks are required for this proposal. Run P1 experiments only while the
 evidence supports continuing. P2 is optional. A documented negative result
 can close the evaluation.
 
-The [no-reuse control](../reports/2026-12-25-gi-control.md) passed the
-[fixed correctness gates](../reports/2026-12-25-transport-baseline.md).
-Repeat its timings sequentially with the reuse candidates.
+The [128² comparison](../reports/2026-12-26-gi-comparison.md) stopped
+all three reuse candidates. None met the timing requirement on many
+lights. The conditional motion and high-resolution memory studies have
+no surviving candidate. Carry the Cornell clock limitation and the
+unverified memory limit into the release review.
 
-- [ ] **LOTUS-RESTIR-GI-02 — Compare reuse modes (P1).**
-  The [CPU oracle](../../backend/vulkan/gi_reuse.hpp) and its
-  [opt-in test](../../validation/gi-reuse-test.cpp) cover K=1 selection,
-  zero weights, receiver compatibility and forced history resets.
-  The [GPU probes](../design/RESTIR_GI.md#gpu-reservoir-checks) cover
-  same-pixel storage, dark-to-bright replay, zero weights, competing
-  synthetic positive weights and static-view history resets while progressive
-  radiance continues. An off-axis camera pair checks reprojection and
-  out-of-bounds rejection. Injected receiver changes check validity,
-  instance, primitive, depth and normal per pixel. The probes check
-  expiry and recovery after stream interruptions, scene edits, changes
-  to sampling, windows and resolution, and bypass through BSDF sampling
-  or Reference. [Proposal reuse](../design/RESTIR_GI.md#wavefront-proposal-reuse)
-  evaluates accepted temporal and right-neighbour proposals. The same
-  renderer checks all six transitions among temporal, spatial and combined
-  reuse. Allocation checks cover spatial-only storage, explicit disable,
-  sampling bypass and re-enabling with empty history.
-  The [static headless checks](../design/RESTIR_GI.md#static-headless-reuse-checks)
-  exercise cold starts and progressive reuse on both fixtures at 64².
-  Measure temporal and spatial reuse separately, then together, against the
-  no-reuse control. Verify invalidation and stop candidates whose gains do
-  not justify their cost.
-- [ ] **LOTUS-RESTIR-GI-03 — Check surviving candidates in motion (P1).**
-  Report bias, variance and local errors alongside ghosting, temporal
-  stability and recovery after camera, object and lighting changes.
-- [ ] **LOTUS-RESTIR-GI-04 — Measure reservoir costs (P1).**
-  Measure incremental reservoir and history residency and bandwidth at
-  1080p and 4K. Compare compression or CPU/GPU layout changes only where
-  measurements justify them.
 - [ ] **LOTUS-GUIDING-01 — Assess path guiding feasibility (P2).**
   Identify difficult indirect-lighting cases and outline sampling, PDF/MIS
   handling and a comparison that includes training warmup, updates and guide

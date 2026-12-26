@@ -169,7 +169,7 @@ checklist.
 
 | Candidate | Direction | Entry condition |
 | --- | --- | --- |
-| v0.11.0 or later — Advanced Transport (tentative) | Bounded ReSTIR GI / path-guiding evaluation. | The [experiment brief and controls](../reports/2026-12-25-transport-baseline.md) follow the [research rules](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule). Adoption and default changes require separate review. |
+| v0.11.0 or later — Advanced Transport (tentative) | Bounded ReSTIR GI / path-guiding evaluation. | The [static comparison](../reports/2026-12-26-gi-comparison.md) stopped all three GI candidates under the [research rules](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule). Release review remains open. |
 | Optional future modes | Neural denoising and spectral experiments. | Optional dependencies and a stable ordinary RGB path; costs and contracts established before expansion. |
 
 Only the [canonical table](#status-at-a-glance) assigns targets. Later
