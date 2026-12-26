@@ -60,6 +60,7 @@ bool WeighFoundLight(PathState path) {
 static const uint kReproject = 12;
 static const uint kCaptureAddress = 13;
 static const uint kSourceAddress = 6;
+static const uint kSourceGeometry = 7;
 #endif
 public PathState StartPath(uint2 pixel) {
   PathState path;
@@ -79,7 +80,7 @@ public PathState StartPath(uint2 pixel) {
   if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject) {
     film = float2(pixel) + 0.5;
     if (path_constants.gi_control == kCaptureAddress)
-      StoreSection(kSourceAddress, path.pixelIndex, uint4(pixel + 1, 1, 0));
+      StoreSection(kSourceAddress, path.pixelIndex, uint4(path.pixelIndex, 0, 0, 0));
   }
 #endif
   path.ray = CameraRay(film * path_constants.ndc_from_pixel.xy +
@@ -258,24 +259,67 @@ bool ContinuousReflection(BsdfClosure closure) {
   return closure.composed.count != 0;
 }
 
-Spectrum ProbeAddress(float3 position) {
-  const float4 clip = mul(path_constants.gi_previous_clip, float4(position, 1.0));
+float SourceDepth(float3 position) {
+  const float4 view = mul(path_constants.gi_source_view, float4(position, 1.0));
+  return all(isfinite(view)) && view.w > 0.0 ? -view.z / view.w : 0.0;
+}
+
+// Same tolerances and denominator as gi::Compatible. Never read geometry
+// from a miss or an excluded receiver.
+uint ReceiverStatus(uint4 record, uint2 identity, float4 expected) {
+  if (record.w == 0) return 3;
+  if (record.y != identity.x) return 4;
+  if (record.z != identity.y) return 5;
+  const float4 source = asfloat(LoadSection(kSourceGeometry, record.x));
+  if (!isfinite(expected.w) || expected.w <= 0.0 || !isfinite(source.w) ||
+      abs(source.w - expected.w) > 0.01 * expected.w) return 6;
+  const float cosine = dot(source.xyz, expected.xyz);
+  return isfinite(cosine) && cosine >= 0.95 ? 1 : 7;
+}
+
+Spectrum ProbeAddress(SurfaceHit x, uint slot) {
+  const uint2 identity = LoadSection(kHitSection, slot).xy;
+  float4 geometry = float4(x.normal, SourceDepth(x.position));
+  if (path_constants.gi_control == kCaptureAddress) {
+    uint4 record = uint4(slot, identity, 1);
+    // Interleave known faults with real matches. Perturb only captured
+    // metadata so the independent address expectation remains unchanged.
+    const uint stripe = (slot % path_constants.width) % 8;
+    if (stripe == 1) record.w = 0;
+    if (stripe == 2) record.y ^= 1;
+    if (stripe == 3) record.z ^= 1;
+    if (stripe == 4) geometry.w *= 1.011;
+    if (stripe == 5 || stripe == 7) {
+      const float cosine = stripe == 5 ? 0.94 : 0.96;
+      const float3 axis = abs(x.normal.x) < 0.9 ? float3(1, 0, 0) : float3(0, 1, 0);
+      geometry.xyz = cosine * x.normal + sqrt(1.0 - cosine * cosine) * normalize(cross(x.normal, axis));
+    }
+    if (stripe == 6) geometry.w *= 0.991;
+    StoreSection(kSourceAddress, slot, record);
+    StoreSection(kSourceGeometry, slot, asuint(geometry));
+    return SpectrumConstant(0.0);
+  }
+  const float4 clip = mul(path_constants.gi_previous_clip, float4(x.position, 1.0));
   const float4 mapping = path_constants.ndc_from_pixel;
   const float2 pixel = (clip.xy / clip.w - mapping.zw) / mapping.xy;
   const uint4 rect = path_constants.data_rect;
   if (!all(isfinite(clip)) || clip.w <= 0.0 || clip.z < 0.0 || clip.z > clip.w ||
       !all(isfinite(pixel)) || any(pixel < float2(rect.xy)) || any(pixel >= float2(rect.xy + rect.zw)))
     return SpectrumFromRgb(float3(0, 0, 2));
-  const uint slot = uint(pixel.y) * path_constants.width + uint(pixel.x);
-  return SpectrumFromRgb(float3(LoadSection(kSourceAddress, slot).xyz));
+  const uint previous = uint(pixel.y) * path_constants.width + uint(pixel.x);
+  const uint4 record = LoadSection(kSourceAddress, previous);
+  if (record.x != previous) return SpectrumConstant(65536.0);
+  const uint status = ReceiverStatus(record, identity, geometry);
+  return SpectrumFromRgb(float3(record.x % path_constants.width + 1,
+      record.x / path_constants.width + 1, status));
 }
 
 // K=1, W=1. Replay the original three BSDF and four light coordinates.
 // The RNG copy supplies the light draws even for a null candidate.
 Spectrum ReplayIndirect(SurfaceHit x, ShadingFrame basis, float3 wo, float3 u,
     uint rng, Spectrum throughput, uint slot) {
-  if (path_constants.gi_control == kCaptureAddress) return SpectrumConstant(0.0);
-  if (path_constants.gi_control == kReproject) return ProbeAddress(x.position);
+  if (path_constants.gi_control == kCaptureAddress || path_constants.gi_control == kReproject)
+    return ProbeAddress(x, slot);
   float4 light;
   light.x = NextRandom(rng);
   light.y = NextRandom(rng);

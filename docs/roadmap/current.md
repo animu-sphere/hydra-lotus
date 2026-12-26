@@ -31,8 +31,9 @@ Repeat its timings sequentially with the reuse candidates.
   same-pixel storage, dark-to-bright replay, zero weights, competing
   synthetic positive weights and static-view history resets while progressive
   radiance continues. An off-axis camera pair checks reprojection and
-  out-of-bounds rejection. Before measuring, verify per-pixel receiver
-  compatibility and remaining invalidation cases under the
+  out-of-bounds rejection. Injected receiver changes check validity,
+  instance, primitive, depth and normal per pixel. Before measuring,
+  verify remaining invalidation cases under the
   [transport contract](../design/RESTIR_GI.md).
   Measure temporal and spatial reuse separately, then together, against the
   no-reuse control. Verify invalidation and stop candidates whose gains do

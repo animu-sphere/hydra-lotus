@@ -63,7 +63,7 @@ int main(int argc, char** argv) try {
       TemporalFrameSettings temporal;
       auto previous = snapshot;
       // At 64x64 the old camera sees each point 12 pixels right and 8 down.
-      previous.camera.projection[8] = -0.375F;
+      previous.camera.projection[8] -= 0.375F;
       previous.camera.projection[9] = 0.25F;
       save("capture.pfm", renderer->RenderTemporalScene(previous, target, 1, temporal, settings));
       ++temporal.frame_index;
@@ -92,6 +92,11 @@ int main(int argc, char** argv) try {
     }
   };
   if (motion) {
+    // Offset both cameras by a quarter pixel to avoid exact shared-edge
+    // hits on the diagonal of the back wall.
+    auto camera = world.Commit().camera;
+    camera.projection[8] = 1.0F / 128;
+    world.SetCamera(camera);
     render("motion.pfm", 2);
     return 0;
   }

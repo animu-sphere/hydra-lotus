@@ -276,6 +276,7 @@ public struct PathConstants {
   public float* albedo_tables;
 #ifdef LOTUS_GI_CONTROL
   public float4x4 gi_previous_clip;
+  public float4x4 gi_source_view;
 #endif
 };
 public static const uint kBsdfSampling = 0;

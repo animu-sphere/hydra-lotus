@@ -99,7 +99,8 @@ def check_history(original, mean, frames):
 
 def check_motion(image):
     require(len(image) == 64 * 64 * 3, "invalid motion image")
-    inside = outside = 0
+    stripes = [0] * 8
+    outside = 0
     for index in range(64 * 64):
         rgb = image[3 * index:3 * index + 3]
         if not any(rgb):  # No eligible primary receiver.
@@ -110,10 +111,14 @@ def check_motion(image):
             require(rgb == [0, 0, 2], f"outside lookup at {index}")
             outside += 1
         else:
-            require(rgb == [x + 1, y + 1, 1], f"wrong previous pixel at {index}")
-            inside += 1
-    require(inside and outside, "missing motion coverage")
-    return dict(inside=inside, outside=outside)
+            stripe = x % 8
+            status = (1, 3, 4, 5, 6, 7, 1, 1)[stripe]
+            require(rgb == [x + 1, y + 1, status], f"wrong previous pixel or status at {index}: {rgb}")
+            stripes[stripe] += 1
+    require(all(stripes) and outside, "missing motion coverage")
+    return dict(accepted=stripes[0] + sum(stripes[6:]), outside=outside,
+                invalid=stripes[1], instance=stripes[2], primitive=stripes[3],
+                depth=stripes[4], normal=stripes[5])
 
 
 def boundaries(root, executable, shaders):

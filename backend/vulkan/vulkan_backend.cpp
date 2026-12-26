@@ -197,10 +197,11 @@ struct PathConstants {
   std::uint64_t albedo_tables;
 #if defined(LOTUS_GI_CONTROL)
   Matrix4 gi_previous_clip;
+  Matrix4 gi_source_view;
 #endif
 };
 #if defined(LOTUS_GI_CONTROL)
-static_assert(offsetof(PathConstants, gi_previous_clip) == 224 && sizeof(PathConstants) == 288);
+static_assert(offsetof(PathConstants, gi_previous_clip) == 224 && sizeof(PathConstants) == 352);
 #else
 static_assert(sizeof(PathConstants) == 224);
 #endif
@@ -2011,6 +2012,8 @@ public:
 #if defined(LOTUS_GI_CONTROL)
     if (GiControl() == kReproject) {
       gi_previous_clip_ = constants.previous_world_to_clip;
+      gi_current_view_ = constants.current_view;
+      gi_previous_view_ = constants.previous_view;
       if (!frame.previous)
         gi_source_.reset();
     }
@@ -2513,6 +2516,7 @@ public:
       constants.gi_control = GiControl();
     if (constants.gi_control == kReproject) {
       constants.gi_previous_clip = gi_previous_clip_;
+      constants.gi_source_view = gi_source_ ? gi_previous_view_ : gi_current_view_;
       if (!gi_source_)
         constants.gi_control = kCaptureAddress;
     }
@@ -2632,7 +2636,7 @@ public:
     if (GiControl() == kPersistentReplay)
       path_bytes += 3 * 16; // BSDF and W, light coordinates, primary hit.
     if (GiControl() == kReproject)
-      path_bytes += 16;
+      path_bytes += 2 * 16; // Source slot, validity, identity and geometric normal/depth.
 #endif
     const VkDeviceSize state_bytes = kQueueStateWords * sizeof(std::uint32_t);
     if (CreateDeviceBuffer(physical_device_, device_, state_bytes,
@@ -4043,6 +4047,8 @@ private:
   bool deterministic_coverage_ = false;
   std::optional<GiSourceKey> gi_source_;
   Matrix4 gi_previous_clip_{};
+  Matrix4 gi_current_view_{};
+  Matrix4 gi_previous_view_{};
 #endif
   VkPipeline resolve_pipeline_ = VK_NULL_HANDLE;
   VkPipeline temporal_pipeline_ = VK_NULL_HANDLE;

@@ -9,12 +9,18 @@ class GiControlTests(unittest.TestCase):
     def test_previous_pixel(self):
         image = [0.] * (64 * 64 * 3)
         image[:3] = [0, 0, 2]
-        image[-192:-189] = [13, 9, 1]
-        self.assertEqual(check_motion(image), dict(inside=1, outside=1))
-        for address in ([1, 1, 1], [0, 0, 2], [0, 0, 0]):
-            image[-192:-189] = address
-            with self.assertRaises(ValueError):
-                check_motion(image)
+        start = 63 * 64 * 3
+        for column, status in enumerate([6, 7, 1, 1, 1, 3, 4, 5]):
+            i = start + 3 * column
+            image[i:i + 3] = [13 + column, 9, status]
+        self.assertEqual(check_motion(image), dict(accepted=3, outside=1, invalid=1,
+                                                  instance=1, primitive=1, depth=1, normal=1))
+        for column in range(8):
+            i = start + 3 * column
+            for address in ([1, 1, 1], [0, 0, 2], [0, 0, 0],
+                            [13 + column, 9, 1 if image[i + 2] != 1 else 3]):
+                with self.assertRaises(ValueError):
+                    check_motion(image[:i] + address + image[i + 3:])
 
     def test_history_resets_and_recovery(self):
         # Cumulative number of replays. The first two submissions included one.

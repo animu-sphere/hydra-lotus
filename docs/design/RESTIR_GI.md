@@ -212,12 +212,22 @@ black or the original term at the same 1e-5 threshold. Camera motion still
 forces a fresh capture in this same-pixel mode.
 
 The separate `reproject` probe runs `--motion` with centred camera rays.
-It writes one 16-byte address record per pixel, including misses. The
+It initializes a 16-byte slot and identity record per pixel, including
+misses. Eligible receivers also write a 16-byte geometric normal and
+source-view depth. The
 second temporal submission transforms eligible hits by the previous
 Vulkan world-to-clip matrix and inverts the unchanged viewport mapping.
 Check clip and data bounds before loading the source. The diagnostic
-image returns the stored one-based coordinates and status 1, or (0, 0, 2)
+image returns the stored one-based coordinates and receiver status, or (0, 0, 2)
 outside. The previous off-axis projection shifts every point by (+12, +8)
-pixels at 64×64. Check every reported address against this fixed shift
-and require both outcomes. The lookup consumes the capture. This probe
+pixels at 64×64. Both projections include the same quarter-pixel offset
+to keep rays off shared triangle edges. The lookup consumes the capture.
+
+Check every reported address and status. Source columns modulo eight
+select an unmodified record, invalid flag, changed instance, changed
+primitive, +1.1% depth, normal cosine 0.94, −0.9% depth or normal
+cosine 0.96 respectively. Expect statuses (1, 3, 4, 5, 6, 7, 1, 1).
+Require all eight cases and outside coverage. Compare against expected
+depth in the previous view with 1% relative tolerance and require a
+normal dot product of at least 0.95. This probe
 does not yet replay a proposal across frames.
