@@ -6,70 +6,9 @@ by the [development strategy](../design/POST_V060_STRATEGY.md).
 
 ## Execution order
 
-The [MaterialX Shading Models milestone](../releases/v0.10.0.md) is closed.
-The [release review](../reports/2026-12-25-v0.10.0-release-gate.md) records
-the mixed-material cost and the limits of the clock comparison.
-
-### Advanced Transport Foundation (v0.11.0 proposal)
-
-The [candidate direction](README.md#later-directions-and-entry-conditions)
-is a bounded ReSTIR GI evaluation (Renderer Phase 7) with an optional path
-guiding study (Renderer Phase 9). The release target remains tentative.
-P0 tasks are required for this proposal. Run P1 experiments only while the
-evidence supports continuing. P2 is optional. A documented negative result
-can close the evaluation.
-
-The [128² comparison](../reports/2026-12-26-gi-comparison.md) stopped
-all three reuse candidates. None met the timing requirement on many
-lights. The conditional motion and high-resolution memory studies have
-no surviving candidate. Carry the Cornell clock limitation and the
-unverified memory limit into the release review.
-
-- [ ] **LOTUS-TRANSPORT-03 — Decide and review the release (P0).**
-  Include the [path guiding assessment](../reports/2026-12-26-path-guiding.md).
-  Apply the decision criteria below. Report quality, performance, memory,
-  limitations and the decision for each experiment. Explain skipped and
-  stopped work. Complete regression checks, update the roadmap, changelog,
-  release record and relevant design and reference documents, and save
-  build, test, validation and release evidence.
-
-### Measurement protocol
-
-Keep experiments opt-in and host-independent. Run primarily headless.
-Instrument each new GPU pass with timestamps, a debug AOV and memory
-measurements. Keep the research campaign outside ordinary CI.
-
-- Select a small fixed set from Cornell box colour bleeding, occluded
-  interiors or small openings, rough reflection, transmission and layered
-  materials, moving scenes and many lights interacting with NEE/MIS and
-  ReSTIR DI.
-- Record scenes, cameras, resolution, GPU, driver, build settings, random
-  streams, sample budgets and repeat counts. Warm up and repeat timings
-  under matched clocks where possible. Verify convergence of high-sample
-  Reference images and evaluate with independent streams.
-- Compare raw linear HDR images across Reference, Wavefront and each
-  implemented GI mode. Track MSE, local errors, bias and variance over
-  increasing sample counts. Report denoised display quality separately.
-  Record per-pass and whole-frame GPU time, VRAM and time to the same error
-  target, including any failure to reach it.
-
-### Decision and regression criteria
-
-Recommend adoption only for workloads with reproducible time-to-equal-quality
-gains within the agreed correctness, quality and cost limits. Keep promising
-but unresolved cases experimental and document their limits. Stop on
-unverified correctness, inadequate benefit or regressions. Keep the original
-thresholds and comparison set. Follow the
-[research stop rule](../design/POST_V060_STRATEGY.md#6-research-track-and-stop-rule)
-and retain the [ReSTIR DI decision](../releases/v0.5.1.md).
-
-Check committed references, Reference and Wavefront, NEE/MIS, ReSTIR DI,
-SVGF, quality presets and Hydra/headless agreement. Preserve the supported
-glTF PBR, Standard Surface, OpenPBR and `UsdPreviewSurface` behaviour.
-Keep NEE/MIS as the default and Reference as the comparison standard.
-The gate requires neither GI adoption nor a path guiding implementation.
-Full ReSTIR PT, neural denoising, spectral rendering, UI redesign and full
-Renderer Phase 7 or Renderer Phase 9 completion are outside scope.
+No further transport experiment is queued. See the
+[release review](../reports/2026-12-26-v0.11.0-release-gate.md) for the
+decision and the limits of the static comparison.
 
 ### Open host issue
 
@@ -95,7 +34,9 @@ Phase 9, until an asset or measurement demonstrates the need
 ## Previous delivery evidence
 
 Completed work is tracked by the [release records](../releases/README.md),
-including [interactive quality](../releases/v0.9.0.md),
+including [Advanced Transport](../releases/v0.11.0.md),
+[MaterialX shading models](../releases/v0.10.0.md),
+[interactive quality](../releases/v0.9.0.md),
 [materials and lighting](../releases/v0.8.0.md),
 the [practical foundation](../releases/v0.7.0.md),
 [ReSTIR DI exit review](../reports/2026-10-17-renderer-phase5-exit.md),
