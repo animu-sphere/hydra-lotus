@@ -52,6 +52,34 @@ path slots and added no allocation or dispatch. It tested only the
 camera-to-shade transfer within one sample. Run the diagnostic command
 below without `--controls` to repeat these checks without the timing campaign.
 
+The `persistent-replay` boundary check on the same GPU used two submissions
+per start (65536 and 65537), repeating the camera sample within each pair.
+Both first images were black. Twice each second image matched its original
+isolated term with zero scaled error. Substituting the first pair's mean
+for the second pair's mean failed the gate with a scaled error of 0.372.
+The one-bounce and fractional-coverage bypass checks passed. The probe
+requested 48 extra bytes per pixel (192 KiB at 64²) in the path buffer
+without adding a dispatch. This checks storage across submissions and
+replacement on a sampling restart. It does not test moving receivers or
+independent GI history resets.
+
+### GI-02 static history resets
+
+On 2026-12-26 a separate run of the mixed fixture on the RTX A5000
+continued the two-sample progressive mean through nine temporal calls.
+The sample count advanced from 3 to 11. Stream entry, a camera cut,
+a changed history key and a skipped frame each produced a fresh capture.
+The largest scaled error against black was below 8.95e-8. Each next
+frame replayed the source, with maximum scaled error below 1.50e-7
+against the original term. The extra uninterrupted replay before the
+cut also passed. No validation messages were reported. The separate
+sample-index restart check still matched exactly.
+
+These calls used the same camera and random draws throughout. The test
+checks whole-frame source validity independently of the progressive
+sample count. It does not test reprojection or disocclusion. The buffer
+size and dispatch count are unchanged from the storage probe.
+
 ## Static quality
 
 The [fixed campaign](2026-12-25-transport-baseline.md) used the original

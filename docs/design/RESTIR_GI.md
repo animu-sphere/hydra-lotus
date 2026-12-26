@@ -168,6 +168,29 @@ The boundary probe also runs `zero-replay`, forcing all destination targets
 to zero and requiring exact black. The general benchmark rejects black
 images. Invalid reservoir updates emit a bright diagnostic value.
 
-These checks cover storage between camera and shade dispatches and the
-GPU merge with a single possible winner. They do not exercise persistent receiver records,
-cross-pixel lookup, competing positive weights or history invalidation.
+The boundary probe also runs `persistent-replay` across two calls to
+`RenderScene` without an intervening scene upload. This mode adds three
+16-byte sections per pixel to the Wavefront path buffer. On the first
+submission, eligible primary hits save the seven coordinates, W and the
+instance, primitive and barycentrics. The isolated output must be black.
+On the second submission the probe repeats the same camera sample,
+checks the hit and proposal against the new path and replays the saved
+coordinates. Twice the accumulated mean must match the original term.
+Changing the starting sample index repeats the pair with fresh records.
+
+The host chooses capture or replay using a separate source key. It records
+the view, windows, scene generation, sampling settings, light crossing
+method and whether the call belongs to a temporal stream. Publish the key
+after the submission fence signals. Discard it when the path buffer is
+destroyed or the temporal stream loses its previous frame. The probe
+assumes identical coverage and only reads eligible slots.
+
+After the first pair, `--history` makes nine metadata-only temporal calls
+with progressive radiance still accumulating. Entry, a camera cut, a
+history key change and a frame gap each require a black capture followed
+by replay. A further uninterrupted replay before the cut checks that a
+valid source survives more than one read. Recover each contribution from
+successive means as n × mean(n) − (n − 1) × mean(n − 1). Check it against
+black or the original term at the same 1e-5 threshold. Camera motion still
+forces a fresh capture. Reprojection, per-pixel rejection and competing
+positive weights still need GPU checks before measuring reuse.
