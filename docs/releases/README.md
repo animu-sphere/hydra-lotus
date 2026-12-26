@@ -11,6 +11,7 @@ dry runs, asset naming and publication.
 
 | Version | Record | Theme |
 | --- | --- | --- |
+| [v0.11.0](v0.11.0.md) | [Advanced Transport evaluation](v0.11.0.md) | Static Wavefront GI replay and reuse experiments, with no change to production sampling. |
 | [v0.10.0](v0.10.0.md) | [MaterialX shading models](v0.10.0.md) | glTF PBR, Standard Surface and OpenPBR subsets, shared layered BSDFs and graph diagnostics. |
 | [v0.9.0](v0.9.0.md) | [Interactive quality release](v0.9.0.md) | Interactive, Balanced and Reference presets of one estimator in Hydra and the viewport, per-change history invalidation, Balanced settling into the Reference image bit for bit, a still/moving fixture baseline and a measured negative for three ghosting candidates. |
 | [v0.8.0](v0.8.0.md) | [Materials and lighting release](v0.8.0.md) | MaterialX Standard Surface subset, dielectric transmission, texture transforms, per-face materials, colour primvars and skinned meshes, chosen by a survey of third-party USD stages, and a fallback environment image through the Hydra plugin. |
