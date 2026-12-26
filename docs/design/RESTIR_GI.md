@@ -10,6 +10,12 @@ is whether reusing choices for one indirect lighting term can reduce noise
 enough to pay for tracing secondary rays again. Reference stays unchanged.
 The control uses the same camera samples, bounce limit and light sampler.
 
+The [static comparison](../reports/2026-12-26-gi-comparison.md) bounds
+the conclusion to this term, proposal count and reuse rule. A different
+estimator needs its own contribution ownership check and fixed comparison
+before motion or high-resolution studies. The [path guiding assessment](../reports/2026-12-26-path-guiding.md)
+considers changing the continuation density separately from replay.
+
 ## Contribution ownership
 
 In [ScatterPath](../../backend/vulkan/shaders/common/transport.slang),
