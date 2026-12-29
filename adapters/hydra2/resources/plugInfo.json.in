@@ -3,6 +3,16 @@
     {
       "Info": {
         "Types": {
+          "HdLotusImplicitSurfaceSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "loadWithRenderer": "Lotus",
+            "displayName": "Lotus implicit surface tessellation",
+            "priority": 0,
+            "ordering": {
+              "after": "hd:sceneAssembly",
+              "position": "firstAfter"
+            }
+          },
           "HdLotusRendererPlugin": {
             "bases": ["HdRendererPlugin"],
             "displayName": "Lotus",

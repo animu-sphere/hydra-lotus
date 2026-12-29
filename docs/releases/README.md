@@ -11,6 +11,7 @@ dry runs, asset naming and publication.
 
 | Version | Record | Theme |
 | --- | --- | --- |
+| [v0.11.1](v0.11.1.md) | [Implicit surfaces](v0.11.1.md) | Restore six USD primitive types in Hydra hosts. |
 | [v0.11.0](v0.11.0.md) | [Advanced Transport evaluation](v0.11.0.md) | Static Wavefront GI replay and reuse experiments, with no change to production sampling. |
 | [v0.10.0](v0.10.0.md) | [MaterialX shading models](v0.10.0.md) | glTF PBR, Standard Surface and OpenPBR subsets, shared layered BSDFs and graph diagnostics. |
 | [v0.9.0](v0.9.0.md) | [Interactive quality release](v0.9.0.md) | Interactive, Balanced and Reference presets of one estimator in Hydra and the viewport, per-change history invalidation, Balanced settling into the Reference image bit for bit, a still/moving fixture baseline and a measured negative for three ghosting candidates. |

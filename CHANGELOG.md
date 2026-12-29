@@ -7,6 +7,15 @@ version will have a record in [docs/releases/](docs/releases/README.md).
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-29
+
+### Fixed
+
+- Lotus now draws USD Sphere, Cube, Cone, Cylinder, Capsule and Plane prims
+  through Hydra. OpenUSD converts them to meshes before they reach the
+  render delegate, so existing stages need no edits
+  ([#174](https://github.com/animu-sphere/hydra-lotus/issues/174)).
+
 ## [0.11.0] - 2026-12-26
 
 The [Advanced Transport evaluation](docs/releases/v0.11.0.md) keeps
