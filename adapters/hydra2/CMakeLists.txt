@@ -1,9 +1,9 @@
 include(LotusShaders)
 
 find_package(pxr CONFIG REQUIRED)
-if(NOT TARGET hd OR NOT TARGET hio OR NOT TARGET plug)
+if(NOT TARGET hd OR NOT TARGET hdsi OR NOT TARGET hio OR NOT TARGET plug)
   message(FATAL_ERROR
-    "The OpenUSD package must provide the hd, hio and plug CMake targets")
+    "The OpenUSD package must provide the hd, hdsi, hio and plug CMake targets")
 endif()
 
 # The OpenUSD runtime root, whose bin/ and lib/ hold the DLLs that tests and
@@ -52,7 +52,7 @@ set_target_properties(lotus-hydra2-host-dependencies PROPERTIES
 add_library(hdLotus MODULE
   src/renderer_plugin.cpp
   resources/plugInfo.json.in)
-target_link_libraries(hdLotus PRIVATE lotus-hydra2-runtime hd Lotus::Warnings)
+target_link_libraries(hdLotus PRIVATE lotus-hydra2-runtime hd hdsi Lotus::Warnings)
 target_compile_features(hdLotus PRIVATE cxx_std_20)
 target_compile_definitions(hdLotus PRIVATE
   NOMINMAX

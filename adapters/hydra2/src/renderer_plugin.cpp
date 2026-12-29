@@ -8,10 +8,35 @@
 #include <pxr/imaging/hd/rendererCreateArgs.h>
 #include <pxr/imaging/hd/rendererPlugin.h>
 #include <pxr/imaging/hd/rendererPluginRegistry.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+#include <pxr/imaging/hd/sceneIndexPlugin.h>
+#include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
+#include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hdsi/implicitSurfaceSceneIndex.h>
 
 #include <string>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+class HdLotusImplicitSurfaceSceneIndexPlugin final : public HdSceneIndexPlugin {
+protected:
+  HdSceneIndexBaseRefPtr _AppendSceneIndex(const HdSceneIndexBaseRefPtr& input,
+      const HdContainerDataSourceHandle&) override {
+    const auto mesh = HdRetainedTypedSampledDataSource<TfToken>::New(
+        HdsiImplicitSurfaceSceneIndexTokens->toMesh);
+    const auto args = HdRetainedContainerDataSource::New(
+        HdPrimTypeTokens->capsule, mesh, HdPrimTypeTokens->cone, mesh,
+        HdPrimTypeTokens->cube, mesh, HdPrimTypeTokens->cylinder, mesh,
+        HdPrimTypeTokens->plane, mesh, HdPrimTypeTokens->sphere, mesh);
+    return HdsiImplicitSurfaceSceneIndex::New(input, args);
+  }
+};
+
+TF_REGISTRY_FUNCTION(HdSceneIndexPlugin) {
+  HdSceneIndexPluginRegistry::GetInstance().RegisterSceneIndexForRenderer(
+      "Lotus", TfToken("HdLotusImplicitSurfaceSceneIndexPlugin"), nullptr,
+      0, HdSceneIndexPluginRegistry::InsertionOrderAtStart);
+}
 
 class HdLotusRendererPlugin final : public HdRendererPlugin {
 public:
@@ -53,6 +78,7 @@ public:
 
 TF_REGISTRY_FUNCTION(TfType) {
   HdRendererPluginRegistry::Define<HdLotusRendererPlugin>();
+  HdSceneIndexPluginRegistry::Define<HdLotusImplicitSurfaceSceneIndexPlugin>();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

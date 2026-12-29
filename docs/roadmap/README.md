@@ -61,6 +61,7 @@ completion of its parent phase.
 | Interactive Quality — cross-phase delivery | ✅ every task closed under the accepted [contract](../design/INTERACTIVE_QUALITY.md): fixed fixtures and a [baseline](../reports/2026-11-08-interactive-baseline.md), [Interactive and Reference presets and the invalidation table](../reports/2026-11-08-interactive-presets.md), [Balanced settling](../reports/2026-11-08-balanced-settling.md), and [ghosting candidates](../reports/2026-11-09-ghosting-candidates.md#decision) measured with none adopted; [release gate passed](../reports/2026-11-09-v0.9.0-release-gate.md); selected subsets only | [v0.9.0](../releases/v0.9.0.md) ([plan](#v090--interactive-quality)) |
 | MaterialX Shading Models — cross-phase delivery | ✅ Selected subsets delivered under the [contract](../design/MATERIALX_SHADING_MODELS.md). See the [release gate](../reports/2026-12-25-v0.10.0-release-gate.md) for the mixed-model cost and timing limits. | [v0.10.0](../releases/v0.10.0.md) ([plan](#v0100--materialx-shading-models)) |
 | Advanced Transport — research subset | ✅ [Release review](../reports/2026-12-26-v0.11.0-release-gate.md) completed. Stopped all three static GI candidates and deferred path guiding. | [v0.11.0](../releases/v0.11.0.md) |
+| Hydra implicit surfaces | ✅ Convert six USD primitive types to meshes through OpenUSD. | [v0.11.1](../releases/v0.11.1.md) |
 
 ## v0.10.0 — MaterialX Shading Models
 
